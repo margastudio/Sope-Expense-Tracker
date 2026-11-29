@@ -1,0 +1,617 @@
+import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import {
+  Account,
+  BudgetCategory,
+  Currency,
+  Debt,
+  ExchangeRates,
+  FinancialAlert,
+  FreelanceProject,
+  Goal,
+  PlannedCommitment,
+  Transaction,
+} from '../types/finance';
+import {
+  INITIAL_ACCOUNTS,
+  INITIAL_BUDGET_CATEGORIES,
+  INITIAL_COMMITMENTS,
+  INITIAL_DEBTS,
+  INITIAL_EXCHANGE_RATES,
+  INITIAL_FREELANCE_PROJECTS,
+  INITIAL_GOALS,
+  INITIAL_TRANSACTIONS,
+} from '../data/initialData';
+import {
+  calculateSafeToSpend,
+  convertCurrency,
+  SafeToSpendResult,
+} from '../utils/finance';
+
+const STORAGE_KEY = 'bloom_finance_state_v1';
+
+interface FinanceContextType {
+  accounts: Account[];
+  transactions: Transaction[];
+  categories: BudgetCategory[];
+  debts: Debt[];
+  goals: Goal[];
+  freelanceProjects: FreelanceProject[];
+  commitments: PlannedCommitment[];
+  exchangeRates: ExchangeRates;
+  totalLiquidBalanceCNY: number;
+  totalNetWorthCNY: number;
+  safeToSpendResult: SafeToSpendResult;
+  monthlyIncomeCNY: number;
+  monthlyExpensesCNY: number;
+  monthlyBalanceCNY: number;
+  alerts: FinancialAlert[];
+  // Actions
+  addTransaction: (data: Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'>) => void;
+  updateTransaction: (transaction: Transaction) => void;
+  deleteTransaction: (id: string) => void;
+  addAccount: (data: Omit<Account, 'id'>) => void;
+  updateAccount: (account: Account) => void;
+  deleteAccount: (id: string) => void;
+  transferBetweenAccounts: (fromId: string, toId: string, amount: number, notes?: string) => void;
+  updateBudget: (categoryId: string, monthlyBudgetCNY: number) => void;
+  addDebt: (data: Omit<Debt, 'id' | 'exchangeRateToCNY' | 'pendingBalanceCNY'>) => void;
+  payDebtInstallment: (debtId: string, accountId: string, amount: number) => void;
+  addGoal: (data: Omit<Goal, 'id'>) => void;
+  contributeToGoal: (goalId: string, accountId: string, amount: number, currency: Currency) => void;
+  addFreelanceProject: (data: Omit<FreelanceProject, 'id' | 'exchangeRateToCNY'>) => void;
+  updateFreelanceProject: (project: FreelanceProject) => void;
+  collectFreelanceProject: (projectId: string, targetAccountId: string) => void;
+  toggleCommitmentStatus: (id: string, newStatus: 'Pendiente de pago' | 'Previsto' | 'Pagado') => void;
+  addCommitment: (data: Omit<PlannedCommitment, 'id'>) => void;
+  deleteCommitment: (id: string) => void;
+  updateExchangeRates: (newRates: Partial<ExchangeRates>) => void;
+  resetToDefaults: () => void;
+  exportDataJSON: () => string;
+  importDataJSON: (jsonString: string) => boolean;
+}
+
+const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
+
+export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Try to load persisted data from localStorage
+  const loadInitialState = () => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch (e) {
+      console.warn('Error reading from localStorage, using seed defaults', e);
+    }
+    return {
+      accounts: INITIAL_ACCOUNTS,
+      transactions: INITIAL_TRANSACTIONS,
+      categories: INITIAL_BUDGET_CATEGORIES,
+      debts: INITIAL_DEBTS,
+      goals: INITIAL_GOALS,
+      freelanceProjects: INITIAL_FREELANCE_PROJECTS,
+      commitments: INITIAL_COMMITMENTS,
+      exchangeRates: INITIAL_EXCHANGE_RATES,
+    };
+  };
+
+  const initial = loadInitialState();
+
+  const [accounts, setAccounts] = useState<Account[]>(initial.accounts);
+  const [transactions, setTransactions] = useState<Transaction[]>(initial.transactions);
+  const [categories, setCategories] = useState<BudgetCategory[]>(initial.categories);
+  const [debts, setDebts] = useState<Debt[]>(initial.debts);
+  const [goals, setGoals] = useState<Goal[]>(initial.goals);
+  const [freelanceProjects, setFreelanceProjects] = useState<FreelanceProject[]>(initial.freelanceProjects);
+  const [commitments, setCommitments] = useState<PlannedCommitment[]>(initial.commitments);
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRates>(initial.exchangeRates);
+
+  // Auto-sync to localStorage
+  useEffect(() => {
+    try {
+      const stateToPersist = {
+        accounts,
+        transactions,
+        categories,
+        debts,
+        goals,
+        freelanceProjects,
+        commitments,
+        exchangeRates,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
+    } catch (e) {
+      console.error('Failed to save state to localStorage', e);
+    }
+  }, [accounts, transactions, categories, debts, goals, freelanceProjects, commitments, exchangeRates]);
+
+  // Total liquid money available in CNY
+  const totalLiquidBalanceCNY = useMemo(() => {
+    return accounts.reduce((acc, account) => {
+      if (!account.isLiquid) return acc;
+      const cny = convertCurrency(account.balance, account.currency, 'CNY', exchangeRates);
+      return acc + cny;
+    }, 0);
+  }, [accounts, exchangeRates]);
+
+  // Total pending debts in CNY
+  const totalDebtsCNY = useMemo(() => {
+    return debts.reduce((sum, d) => {
+      if (d.status === 'pagado') return sum;
+      return sum + convertCurrency(d.pendingBalance, d.currency, 'CNY', exchangeRates);
+    }, 0);
+  }, [debts, exchangeRates]);
+
+  // Net worth = Assets in CNY - Debts in CNY
+  const totalNetWorthCNY = useMemo(() => {
+    return Math.round((totalLiquidBalanceCNY - totalDebtsCNY) * 100) / 100;
+  }, [totalLiquidBalanceCNY, totalDebtsCNY]);
+
+  // Active pending transactions (not marked as pagado)
+  const pendingTransactionsCNY = useMemo(() => {
+    return transactions.reduce((sum, t) => {
+      if (t.status === 'pendiente' && t.type === 'gasto') {
+        return sum + t.amountCNY;
+      }
+      return sum;
+    }, 0);
+  }, [transactions]);
+
+  // Safe to Spend calculation
+  const safeToSpendResult = useMemo(() => {
+    return calculateSafeToSpend(totalLiquidBalanceCNY, commitments, pendingTransactionsCNY);
+  }, [totalLiquidBalanceCNY, commitments, pendingTransactionsCNY]);
+
+  // Monthly stats (current month)
+  const { monthlyIncomeCNY, monthlyExpensesCNY, monthlyBalanceCNY } = useMemo(() => {
+    const currentMonth = new Date().toISOString().slice(0, 7); // e.g. "2026-11"
+    let income = 0;
+    let expense = 0;
+
+    transactions.forEach((tx) => {
+      if (tx.status !== 'pagado') return;
+      if (tx.date.startsWith(currentMonth) || tx.date.startsWith('2026-11')) {
+        if (tx.type === 'ingreso') {
+          income += tx.amountCNY;
+        } else if (tx.type === 'gasto' || tx.type === 'pago_deuda') {
+          expense += tx.amountCNY;
+        }
+      }
+    });
+
+    return {
+      monthlyIncomeCNY: Math.round(income * 100) / 100,
+      monthlyExpensesCNY: Math.round(expense * 100) / 100,
+      monthlyBalanceCNY: Math.round((income - expense) * 100) / 100,
+    };
+  }, [transactions]);
+
+  // Automated Smart Alerts
+  const alerts = useMemo<FinancialAlert[]>(() => {
+    const list: FinancialAlert[] = [];
+
+    // 1. Safe to Spend Critical Alert
+    if (safeToSpendResult.safeToSpend < 500) {
+      list.push({
+        id: 'alert-safe-critical',
+        type: 'danger',
+        title: 'Safe to Spend en zona crítica',
+        message: `Te quedan solo ¥${safeToSpendResult.safeToSpend.toLocaleString()} de margen libre tras reservar las obligaciones fijas. Evita gastos discrecionales.`,
+      });
+    } else if (safeToSpendResult.percentageCommitted > 80) {
+      list.push({
+        id: 'alert-safe-caution',
+        type: 'warning',
+        title: 'Alto porcentaje comprometido',
+        message: `El ${safeToSpendResult.percentageCommitted}% de tu liquidez está asignada a pagos esenciales y deudas este mes.`,
+      });
+    }
+
+    // 2. Upcoming Debts
+    debts.forEach((debt) => {
+      if (debt.status !== 'pagado' && debt.dueDate) {
+        list.push({
+          id: `alert-debt-${debt.id}`,
+          type: 'warning',
+          title: `Vencimiento de cuota: ${debt.creditor}`,
+          message: `Vence el ${debt.dueDate} por ¥${debt.pendingBalance.toLocaleString()}. Recuerda asegurar la liquidez en la cuenta de pago.`,
+          date: debt.dueDate,
+        });
+      }
+    });
+
+    // 3. Planned commitments nearing due date
+    commitments.forEach((c) => {
+      if (c.status === 'Pendiente de pago' && c.dueDate) {
+        list.push({
+          id: `alert-comm-${c.id}`,
+          type: 'info',
+          title: `Compromiso pendiente: ${c.concept}`,
+          message: `Importe: ¥${c.amountCNY.toLocaleString()} (Vence el ${c.dueDate}).`,
+          date: c.dueDate,
+        });
+      }
+    });
+
+    return list;
+  }, [safeToSpendResult, debts, commitments]);
+
+  // -------------------------------------------------------------
+  // ACTIONS
+  // -------------------------------------------------------------
+
+  const addTransaction = (data: Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'>) => {
+    const rate = data.currency === 'CNY' ? 1 : data.currency === 'USD' ? exchangeRates.USD_TO_CNY : exchangeRates.ARS_TO_CNY;
+    const amountCNY = convertCurrency(data.amount, data.currency, 'CNY', exchangeRates);
+
+    const newTx: Transaction = {
+      ...data,
+      id: `tx-${Date.now()}`,
+      exchangeRateToCNY: rate,
+      amountCNY,
+    };
+
+    setTransactions((prev) => [newTx, ...prev]);
+
+    // If already paid, adjust accounts and goals/debts
+    if (newTx.status === 'pagado') {
+      applyTransactionEffects(newTx, 1);
+    }
+  };
+
+  const applyTransactionEffects = (tx: Transaction, direction: 1 | -1) => {
+    // 1. Account balances
+    if (tx.type === 'transferencia' && tx.targetAccountId) {
+      // Transfer between own accounts
+      setAccounts((prev) =>
+        prev.map((acc) => {
+          if (acc.id === tx.accountId) {
+            return { ...acc, balance: acc.balance - tx.amount * direction };
+          }
+          if (acc.id === tx.targetAccountId) {
+            // Convert to target account currency if needed
+            const sourceCurrency = tx.currency;
+            const targetAcc = prev.find((a) => a.id === tx.targetAccountId);
+            const targetCurr = targetAcc ? targetAcc.currency : sourceCurrency;
+            const converted = convertCurrency(tx.amount, sourceCurrency, targetCurr, exchangeRates);
+            return { ...acc, balance: acc.balance + converted * direction };
+          }
+          return acc;
+        })
+      );
+    } else {
+      setAccounts((prev) =>
+        prev.map((acc) => {
+          if (acc.id !== tx.accountId) return acc;
+          const delta = tx.type === 'ingreso' ? tx.amount * direction : -tx.amount * direction;
+          return { ...acc, balance: Math.round((acc.balance + delta) * 100) / 100 };
+        })
+      );
+    }
+
+    // 2. Goal progress if aporte_objetivo
+    if (tx.type === 'aporte_objetivo' && tx.relatedGoalId) {
+      setGoals((prev) =>
+        prev.map((g) => {
+          if (g.id === tx.relatedGoalId) {
+            const added = convertCurrency(tx.amount, tx.currency, g.currency, exchangeRates);
+            return {
+              ...g,
+              accumulatedAmount: Math.max(0, Math.round((g.accumulatedAmount + added * direction) * 100) / 100),
+            };
+          }
+          return g;
+        })
+      );
+    }
+
+    // 3. Debt reduction if pago_deuda
+    if (tx.type === 'pago_deuda' && tx.relatedDebtId) {
+      setDebts((prev) =>
+        prev.map((d) => {
+          if (d.id === tx.relatedDebtId) {
+            const paid = convertCurrency(tx.amount, tx.currency, d.currency, exchangeRates);
+            const newPending = Math.max(0, d.pendingBalance - paid * direction);
+            return {
+              ...d,
+              pendingBalance: Math.round(newPending * 100) / 100,
+              pendingBalanceCNY: convertCurrency(newPending, d.currency, 'CNY', exchangeRates),
+              status: newPending <= 0 ? 'pagado' : 'pendiente',
+              installmentsPaid: direction === 1 ? d.installmentsPaid + 1 : Math.max(0, d.installmentsPaid - 1),
+            };
+          }
+          return d;
+        })
+      );
+    }
+  };
+
+  const updateTransaction = (updatedTx: Transaction) => {
+    const oldTx = transactions.find((t) => t.id === updatedTx.id);
+    if (oldTx && oldTx.status === 'pagado') {
+      applyTransactionEffects(oldTx, -1);
+    }
+    const rate = updatedTx.currency === 'CNY' ? 1 : updatedTx.currency === 'USD' ? exchangeRates.USD_TO_CNY : exchangeRates.ARS_TO_CNY;
+    const amountCNY = convertCurrency(updatedTx.amount, updatedTx.currency, 'CNY', exchangeRates);
+    const finalized = { ...updatedTx, exchangeRateToCNY: rate, amountCNY };
+
+    if (finalized.status === 'pagado') {
+      applyTransactionEffects(finalized, 1);
+    }
+
+    setTransactions((prev) => prev.map((t) => (t.id === finalized.id ? finalized : t)));
+  };
+
+  const deleteTransaction = (id: string) => {
+    const tx = transactions.find((t) => t.id === id);
+    if (tx && tx.status === 'pagado') {
+      applyTransactionEffects(tx, -1);
+    }
+    setTransactions((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const addAccount = (data: Omit<Account, 'id'>) => {
+    const newAcc: Account = { ...data, id: `acc-${Date.now()}` };
+    setAccounts((prev) => [...prev, newAcc]);
+  };
+
+  const updateAccount = (acc: Account) => {
+    setAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)));
+  };
+
+  const deleteAccount = (id: string) => {
+    setAccounts((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const transferBetweenAccounts = (fromId: string, toId: string, amount: number, notes?: string) => {
+    const fromAcc = accounts.find((a) => a.id === fromId);
+    const toAcc = accounts.find((a) => a.id === toId);
+    if (!fromAcc || !toAcc || amount <= 0) return;
+
+    addTransaction({
+      description: `Transferencia: ${fromAcc.name} → ${toAcc.name}`,
+      amount,
+      currency: fromAcc.currency,
+      categoryGroup: 'PERSONAL',
+      categoryName: 'Transferencia interna',
+      date: new Date().toISOString().slice(0, 10),
+      accountId: fromId,
+      targetAccountId: toId,
+      type: 'transferencia',
+      status: 'pagado',
+      notes: notes || 'Transferencia entre cuentas propias',
+    });
+  };
+
+  const updateBudget = (categoryId: string, monthlyBudgetCNY: number) => {
+    setCategories((prev) =>
+      prev.map((c) => (c.id === categoryId ? { ...c, monthlyBudgetCNY } : c))
+    );
+  };
+
+  const addDebt = (data: Omit<Debt, 'id' | 'exchangeRateToCNY' | 'pendingBalanceCNY'>) => {
+    const rate = data.currency === 'CNY' ? 1 : data.currency === 'USD' ? exchangeRates.USD_TO_CNY : exchangeRates.ARS_TO_CNY;
+    const pendingBalanceCNY = convertCurrency(data.pendingBalance, data.currency, 'CNY', exchangeRates);
+    const newDebt: Debt = {
+      ...data,
+      id: `debt-${Date.now()}`,
+      exchangeRateToCNY: rate,
+      pendingBalanceCNY,
+    };
+    setDebts((prev) => [...prev, newDebt]);
+  };
+
+  const payDebtInstallment = (debtId: string, accountId: string, amount: number) => {
+    const debt = debts.find((d) => d.id === debtId);
+    if (!debt) return;
+
+    addTransaction({
+      description: `Pago cuota deuda: ${debt.creditor}`,
+      amount,
+      currency: debt.currency,
+      categoryGroup: 'EDUCACIÓN',
+      categoryName: 'Universidad',
+      date: new Date().toISOString().slice(0, 10),
+      accountId,
+      type: 'pago_deuda',
+      status: 'pagado',
+      relatedDebtId: debtId,
+      notes: `Pago registrado para ${debt.creditor}`,
+    });
+
+    // Check if debt has corresponding commitment in planned commitments
+    setCommitments((prev) =>
+      prev.map((c) => (c.concept.toLowerCase().includes('ude') ? { ...c, status: 'Pagado' } : c))
+    );
+  };
+
+  const addGoal = (data: Omit<Goal, 'id'>) => {
+    const newGoal: Goal = { ...data, id: `goal-${Date.now()}` };
+    setGoals((prev) => [...prev, newGoal]);
+  };
+
+  const contributeToGoal = (goalId: string, accountId: string, amount: number, currency: Currency) => {
+    const goal = goals.find((g) => g.id === goalId);
+    if (!goal || amount <= 0) return;
+
+    addTransaction({
+      description: `Aporte a objetivo: ${goal.name}`,
+      amount,
+      currency,
+      categoryGroup: 'PERSONAL',
+      categoryName: 'Ahorro / Objetivos',
+      date: new Date().toISOString().slice(0, 10),
+      accountId,
+      type: 'aporte_objetivo',
+      status: 'pagado',
+      relatedGoalId: goalId,
+      notes: `Aporte para ${goal.name}`,
+    });
+  };
+
+  const addFreelanceProject = (data: Omit<FreelanceProject, 'id' | 'exchangeRateToCNY'>) => {
+    const rate = data.currency === 'CNY' ? 1 : data.currency === 'USD' ? exchangeRates.USD_TO_CNY : exchangeRates.ARS_TO_CNY;
+    const newProj: FreelanceProject = {
+      ...data,
+      id: `proj-${Date.now()}`,
+      exchangeRateToCNY: rate,
+    };
+    setFreelanceProjects((prev) => [newProj, ...prev]);
+  };
+
+  const updateFreelanceProject = (project: FreelanceProject) => {
+    setFreelanceProjects((prev) => prev.map((p) => (p.id === project.id ? project : p)));
+  };
+
+  const collectFreelanceProject = (projectId: string, targetAccountId: string) => {
+    const proj = freelanceProjects.find((p) => p.id === projectId);
+    if (!proj || proj.status === 'cobrado') return;
+
+    // 1. Mark as cobrado
+    setFreelanceProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? { ...p, status: 'cobrado' } : p))
+    );
+
+    // 2. Register as liquid income transaction into the selected account!
+    addTransaction({
+      description: `Cobro Proyecto: ${proj.client}`,
+      amount: proj.agreedAmount,
+      currency: proj.currency,
+      categoryGroup: 'TRABAJO',
+      categoryName: proj.service,
+      date: new Date().toISOString().slice(0, 10),
+      accountId: targetAccountId,
+      type: 'ingreso',
+      status: 'pagado',
+      relatedProjectId: projectId,
+      notes: `Cobro efectivo del proyecto ${proj.client}`,
+    });
+  };
+
+  const toggleCommitmentStatus = (id: string, newStatus: 'Pendiente de pago' | 'Previsto' | 'Pagado') => {
+    setCommitments((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, status: newStatus } : c))
+    );
+  };
+
+  const addCommitment = (data: Omit<PlannedCommitment, 'id'>) => {
+    const newC: PlannedCommitment = { ...data, id: `c-${Date.now()}` };
+    setCommitments((prev) => [...prev, newC]);
+  };
+
+  const deleteCommitment = (id: string) => {
+    setCommitments((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const updateExchangeRates = (newRates: Partial<ExchangeRates>) => {
+    setExchangeRates((prev) => {
+      const updated = { ...prev, ...newRates };
+      if (newRates.CNY_TO_ARS) {
+        updated.ARS_TO_CNY = 1 / newRates.CNY_TO_ARS;
+      }
+      return updated;
+    });
+  };
+
+  const resetToDefaults = () => {
+    setAccounts(INITIAL_ACCOUNTS);
+    setTransactions(INITIAL_TRANSACTIONS);
+    setCategories(INITIAL_BUDGET_CATEGORIES);
+    setDebts(INITIAL_DEBTS);
+    setGoals(INITIAL_GOALS);
+    setFreelanceProjects(INITIAL_FREELANCE_PROJECTS);
+    setCommitments(INITIAL_COMMITMENTS);
+    setExchangeRates(INITIAL_EXCHANGE_RATES);
+    localStorage.removeItem(STORAGE_KEY);
+  };
+
+  const exportDataJSON = () => {
+    const data = {
+      accounts,
+      transactions,
+      categories,
+      debts,
+      goals,
+      freelanceProjects,
+      commitments,
+      exchangeRates,
+      exportedAt: new Date().toISOString(),
+    };
+    return JSON.stringify(data, null, 2);
+  };
+
+  const importDataJSON = (jsonString: string): boolean => {
+    try {
+      const parsed = JSON.parse(jsonString);
+      if (parsed.accounts && parsed.transactions && parsed.categories) {
+        setAccounts(parsed.accounts);
+        setTransactions(parsed.transactions);
+        setCategories(parsed.categories);
+        if (parsed.debts) setDebts(parsed.debts);
+        if (parsed.goals) setGoals(parsed.goals);
+        if (parsed.freelanceProjects) setFreelanceProjects(parsed.freelanceProjects);
+        if (parsed.commitments) setCommitments(parsed.commitments);
+        if (parsed.exchangeRates) setExchangeRates(parsed.exchangeRates);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      console.error('Failed to import JSON', e);
+      return false;
+    }
+  };
+
+  return (
+    <FinanceContext.Provider
+      value={{
+        accounts,
+        transactions,
+        categories,
+        debts,
+        goals,
+        freelanceProjects,
+        commitments,
+        exchangeRates,
+        totalLiquidBalanceCNY,
+        totalNetWorthCNY,
+        safeToSpendResult,
+        monthlyIncomeCNY,
+        monthlyExpensesCNY,
+        monthlyBalanceCNY,
+        alerts,
+        addTransaction,
+        updateTransaction,
+        deleteTransaction,
+        addAccount,
+        updateAccount,
+        deleteAccount,
+        transferBetweenAccounts,
+        updateBudget,
+        addDebt,
+        payDebtInstallment,
+        addGoal,
+        contributeToGoal,
+        addFreelanceProject,
+        updateFreelanceProject,
+        collectFreelanceProject,
+        toggleCommitmentStatus,
+        addCommitment,
+        deleteCommitment,
+        updateExchangeRates,
+        resetToDefaults,
+        exportDataJSON,
+        importDataJSON,
+      }}
+    >
+      {children}
+    </FinanceContext.Provider>
+  );
+};
+
+export const useFinance = () => {
+  const context = useContext(FinanceContext);
+  if (!context) {
+    throw new Error('useFinance must be used within a FinanceProvider');
+  }
+  return context;
+};

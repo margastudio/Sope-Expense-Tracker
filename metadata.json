@@ -1,0 +1,6 @@
+{
+  "name": "Bloom Finance",
+  "description": "Personal Financial Operating System para gestión multimoneda, presupuestos, ingresos freelance y cálculo en tiempo real de Safe to Spend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
