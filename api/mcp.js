@@ -92,7 +92,7 @@ const authHandler = withMcpAuth(handler, verifyToken, {
   requiredScopes: ["expenses:write"],
 });
 
-module.exports = async function mcp(req, res) {
+export default async function mcp(req, res) {
   if (req.method === "OPTIONS") {
     res.setHeader("Allow", "POST, OPTIONS");
     return res.status(204).end();
