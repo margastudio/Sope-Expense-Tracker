@@ -7,6 +7,7 @@ import { OverviewView } from './components/views/OverviewView';
 import { TransactionsView } from './components/views/TransactionsView';
 import { BudgetsView } from './components/views/BudgetsView';
 import { AccountsView } from './components/views/AccountsView';
+import { SavingsView } from './components/views/SavingsView';
 import { GoalsView } from './components/views/GoalsView';
 import { DebtsView } from './components/views/DebtsView';
 import { IncomeView } from './components/views/IncomeView';
@@ -30,6 +31,8 @@ function AppContent() {
         return <BudgetsView />;
       case 'accounts':
         return <AccountsView />;
+      case 'savings':
+        return <SavingsView />;
       case 'goals':
         return <GoalsView />;
       case 'debts':

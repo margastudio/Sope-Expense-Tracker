@@ -7,11 +7,6 @@ import {
   TrendingUp,
   TrendingDown,
   ArrowRight,
-  Calendar,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Sparkles,
   Target,
   CreditCard,
   Wallet,
@@ -22,9 +17,10 @@ interface OverviewViewProps {
   onOpenQuickAdd: () => void;
 }
 
-export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onOpenQuickAdd }) => {
+export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate }) => {
   const {
     totalLiquidBalanceCNY,
+    totalSavingsCNY,
     totalNetWorthCNY,
     safeToSpendResult,
     monthlyIncomeCNY,
@@ -36,7 +32,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onOpenQu
     debts,
     categories,
     transactions,
-    accounts,
   } = useFinance();
 
   // Total planned commitments sum
@@ -163,17 +158,25 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onOpenQu
       {/* ------------------------------------------------------------- */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Patrimonio Neto */}
-        <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-[#8E6554] text-xs">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Patrimonio Neto</span>
-            <Wallet className="w-4 h-4 text-[#8E6554]" />
+        <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl shadow-xs flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between text-[#8E6554] text-xs">
+              <span className="font-semibold uppercase tracking-wider text-[10px]">Patrimonio Neto</span>
+              <Wallet className="w-4 h-4 text-[#8E6554]" />
+            </div>
+            <p className="text-2xl font-serif-display font-semibold text-[#46261A] mt-2">
+              {formatMoney(totalNetWorthCNY, 'CNY')}
+            </p>
+            <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1">
+              <span>Ahorros: {formatMoney(totalSavingsCNY, 'CNY')}</span>
+            </div>
           </div>
-          <p className="text-2xl font-serif-display font-semibold text-[#46261A] mt-2">
-            {formatMoney(totalNetWorthCNY, 'CNY')}
-          </p>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1">
-            <span>Activos líquidos menos deudas</span>
-          </div>
+          <button
+            onClick={() => onNavigate('savings')}
+            className="mt-2 text-[11px] font-semibold text-[#663A29] hover:underline flex items-center gap-1 self-start"
+          >
+            Ver ahorros y patrimonio <ArrowRight className="w-3 h-3" />
+          </button>
         </div>
 
         {/* Ingresos del Mes */}
@@ -200,7 +203,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onOpenQu
             {formatMoney(monthlyExpensesCNY, 'CNY')}
           </p>
           <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1">
-            <span>Efectuados en noviembre</span>
+            <span>
+              Efectuados en {new Intl.DateTimeFormat('es-ES', { month: 'long' }).format(new Date())}
+            </span>
           </div>
         </div>
 

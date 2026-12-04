@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useFinance } from '../../context/FinanceContext';
 import { formatMoney } from '../../utils/finance';
-import { Edit3, Check, AlertCircle, Sparkles } from 'lucide-react';
+import { Edit3, Check } from 'lucide-react';
 
 export const BudgetsView: React.FC = () => {
   const { categories, updateBudget, transactions } = useFinance();
@@ -11,15 +11,20 @@ export const BudgetsView: React.FC = () => {
 
   const groups = ['ALL', 'PERSONAL', 'VIVIENDA', 'EDUCACIÓN', 'TRABAJO', 'MASCOTA', 'VIAJES'];
 
-  // Current month prefix (e.g. "2026-11")
+  // Current month prefix & formatted label
   const currentMonth = new Date().toISOString().slice(0, 7);
+  const formattedMonthLabel = new Intl.DateTimeFormat('es-ES', {
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
 
-  // Compute spend & pending per category
+  // Compute spend & pending per category for the current month
   const categoryStats = categories.map((cat) => {
     let spent = 0;
     let pending = 0;
 
     transactions.forEach((tx) => {
+      if (!tx.date.startsWith(currentMonth)) return;
       if (tx.categoryGroup === cat.group && tx.categoryName === cat.name) {
         if (tx.status === 'pagado' && (tx.type === 'gasto' || tx.type === 'pago_deuda')) {
           spent += tx.amountCNY;
@@ -76,8 +81,8 @@ export const BudgetsView: React.FC = () => {
           <h2 className="text-2xl font-serif-display font-semibold text-[#46261A]">
             Presupuestos Mensuales
           </h2>
-          <p className="text-xs text-[#8E6554]">
-            Planificación y control de límites por categoría · Noviembre 2026 (CNY)
+          <p className="text-xs text-[#8E6554] capitalize">
+            Planificación y control de límites por categoría · {formattedMonthLabel} (CNY)
           </p>
         </div>
       </div>

@@ -10,10 +10,11 @@ import {
   Compass,
   BarChart3,
   Sliders,
-  Flower2,
+  PiggyBank,
   X,
 } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
+import { CorgiLogo } from './CorgiLogo';
 
 interface SidebarProps {
   activeTab: string;
@@ -35,6 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'transactions', label: 'Transacciones', icon: ArrowLeftRight },
     { id: 'budgets', label: 'Presupuestos', icon: PieChart },
     { id: 'accounts', label: 'Cuentas', icon: Wallet },
+    { id: 'savings', label: 'Ahorro y Patrimonio', icon: PiggyBank },
     { id: 'goals', label: 'Objetivos', icon: Target },
     { id: 'debts', label: 'Deudas y Pagos', icon: CreditCard },
     { id: 'income', label: 'Ingresos Freelance', icon: Briefcase },
@@ -63,12 +65,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Logo Brand */}
           <div className="flex items-center justify-between pb-6 border-b border-[#663A29]/10 px-2">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#663A29] flex items-center justify-center text-[#FBF5DB] shadow-sm">
-                <Flower2 className="w-5 h-5 stroke-[1.8]" />
-              </div>
+              <CorgiLogo className="w-10 h-10" />
               <div>
-                <span className="block text-lg font-serif-display font-semibold tracking-tight text-[#46261A] leading-tight">
-                  Bloom Finance
+                <span className="block text-xl font-serif-display font-semibold tracking-tight text-[#46261A] leading-tight">
+                  Sope
                 </span>
                 <span className="block text-[10px] uppercase tracking-wider text-[#8E6554] font-medium">
                   Financial OS · CNY

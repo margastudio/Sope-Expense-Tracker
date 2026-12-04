@@ -10,7 +10,7 @@ interface QuickAddModalProps {
 }
 
 export const QuickAddModal: React.FC<QuickAddModalProps> = ({ isOpen, onClose }) => {
-  const { accounts, categories, debts, goals, freelanceProjects, exchangeRates, addTransaction } = useFinance();
+  const { accounts, categories, debts, goals, exchangeRates, addTransaction } = useFinance();
 
   const [type, setType] = useState<TransactionType>('gasto');
   const [amount, setAmount] = useState<string>('');
@@ -39,13 +39,20 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ isOpen, onClose })
   const numericAmount = parseFloat(amount) || 0;
   const equivalentCNY = convertCurrency(numericAmount, currency, 'CNY', exchangeRates);
 
-  // Available subcategories for current group
-  const currentCategoryObj = categories.find((c) => c.group === selectedGroup && c.name === categoryName);
   const groupCategories = categories.filter((c) => c.group === selectedGroup);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (numericAmount <= 0) return;
+
+    const resolvedTarget =
+      type === 'transferencia'
+        ? targetAccountId && targetAccountId !== accountId
+          ? targetAccountId
+          : accounts.find((a) => a.id !== accountId)?.id
+        : undefined;
+
+    if (type === 'transferencia' && !resolvedTarget) return;
 
     addTransaction({
       description: description.trim() || (type === 'gasto' ? `${categoryName}` : type === 'ingreso' ? 'Ingreso registrado' : 'Transferencia'),
@@ -55,7 +62,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ isOpen, onClose })
       categoryName: categoryName || 'General',
       date,
       accountId,
-      targetAccountId: type === 'transferencia' ? targetAccountId : undefined,
+      targetAccountId: resolvedTarget,
       type,
       status,
       notes: notes.trim(),

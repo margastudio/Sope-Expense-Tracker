@@ -1,19 +1,38 @@
 import React, { useState, useMemo } from 'react';
 import { useFinance } from '../../context/FinanceContext';
 import { formatMoney, convertCurrency } from '../../utils/finance';
-import { Download, BarChart3, PieChart, TrendingUp, Calendar } from 'lucide-react';
+import { Download } from 'lucide-react';
 
 export const ReportsView: React.FC = () => {
   const {
     transactions,
     categories,
     accounts,
-    goals,
-    freelanceProjects,
     exchangeRates,
   } = useFinance();
 
   const [period, setPeriod] = useState<'month' | 'quarter' | 'year'>('month');
+
+  const periodTransactions = useMemo(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonthIdx = now.getMonth(); // 0-11
+    const currentMonthPrefix = now.toISOString().slice(0, 7);
+
+    return transactions.filter((t) => {
+      if (period === 'month') {
+        return t.date.startsWith(currentMonthPrefix);
+      }
+      if (period === 'year') {
+        return t.date.startsWith(`${currentYear}-`);
+      }
+      // quarter: last 3 months including current
+      const txDate = new Date(t.date);
+      const monthsDiff =
+        (currentYear - txDate.getFullYear()) * 12 + (currentMonthIdx - txDate.getMonth());
+      return monthsDiff >= 0 && monthsDiff <= 2;
+    });
+  }, [transactions, period]);
 
   // 1. Gastos por categoría / grupo
   const expensesByGroup = useMemo(() => {
@@ -26,7 +45,7 @@ export const ReportsView: React.FC = () => {
       VIAJES: 0,
     };
 
-    transactions.forEach((t) => {
+    periodTransactions.forEach((t) => {
       if (t.status === 'pagado' && (t.type === 'gasto' || t.type === 'pago_deuda')) {
         const grp = t.categoryGroup || 'PERSONAL';
         groups[grp] = (groups[grp] || 0) + t.amountCNY;
@@ -39,19 +58,19 @@ export const ReportsView: React.FC = () => {
       amount,
       percentage: total > 0 ? Math.round((amount / total) * 100) : 0,
     }));
-  }, [transactions]);
+  }, [periodTransactions]);
 
   // 2. Ingresos por fuente
   const incomeBySource = useMemo(() => {
     const sources: Record<string, number> = {};
-    transactions.forEach((t) => {
+    periodTransactions.forEach((t) => {
       if (t.status === 'pagado' && t.type === 'ingreso') {
         const src = t.categoryName || 'Otros';
         sources[src] = (sources[src] || 0) + t.amountCNY;
       }
     });
     return Object.entries(sources).map(([source, amount]) => ({ source, amount }));
-  }, [transactions]);
+  }, [periodTransactions]);
 
   // 3. Distribución por monedas
   const currencyDistribution = useMemo(() => {
@@ -81,7 +100,7 @@ export const ReportsView: React.FC = () => {
   const budgetVsReal = useMemo(() => {
     return categories.slice(0, 6).map((cat) => {
       let spent = 0;
-      transactions.forEach((t) => {
+      periodTransactions.forEach((t) => {
         if (
           t.categoryGroup === cat.group &&
           t.categoryName === cat.name &&
@@ -97,18 +116,18 @@ export const ReportsView: React.FC = () => {
         spent,
       };
     });
-  }, [categories, transactions]);
+  }, [categories, periodTransactions]);
 
   // Download CSV
   const handleExportCSV = () => {
     const headers = ['Fecha', 'Descripción', 'Tipo', 'Moneda', 'Importe', 'CNY', 'Grupo', 'Categoría'];
-    const rows = transactions.map((t) =>
+    const rows = periodTransactions.map((t) =>
       [t.date, `"${t.description}"`, t.type, t.currency, t.amount, t.amountCNY, t.categoryGroup, t.categoryName].join(',')
     );
     const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows].join('\n');
     const link = document.createElement('a');
     link.href = encodeURI(csvContent);
-    link.download = `bloom_reporte_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `sope_reporte_${period}_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

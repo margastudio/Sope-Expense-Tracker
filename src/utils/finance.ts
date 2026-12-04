@@ -3,7 +3,7 @@ import {
   ExchangeRates,
   FreelanceProject,
   PlannedCommitment,
-  Transaction,
+  SavingVault,
 } from '../types/finance';
 
 export const DEFAULT_EXCHANGE_RATES: ExchangeRates = {
@@ -171,6 +171,47 @@ export function calculateFreelanceScenarios(
   };
 
   return { conservador, realista, optimista };
+}
+
+export interface NetWorthBreakdown {
+  liquidAssetsCNY: number;
+  savingsTotalCNY: number;
+  grossAssetsCNY: number;
+  totalDebtsCNY: number;
+  netWorthCNY: number;
+  savingsRatioPercent: number;
+}
+
+/**
+ * Calcula el Patrimonio Neto consolidado en CNY separando liquidez operativa,
+ * reservas de ahorro y pasivos/deudas pendientes.
+ */
+export function calculateNetWorthBreakdown(
+  liquidAssetsCNY: number,
+  savings: SavingVault[],
+  totalDebtsCNY: number,
+  rates: ExchangeRates = DEFAULT_EXCHANGE_RATES
+): NetWorthBreakdown {
+  const savingsTotalCNY = savings.reduce((sum, vault) => {
+    return sum + convertCurrency(vault.balance, vault.currency, 'CNY', rates);
+  }, 0);
+
+  const roundedLiquid = Math.round(liquidAssetsCNY * 100) / 100;
+  const roundedSavings = Math.round(savingsTotalCNY * 100) / 100;
+  const grossAssetsCNY = Math.round((roundedLiquid + roundedSavings) * 100) / 100;
+  const roundedDebts = Math.round(totalDebtsCNY * 100) / 100;
+  const netWorthCNY = Math.round((grossAssetsCNY - roundedDebts) * 100) / 100;
+  const savingsRatioPercent =
+    grossAssetsCNY > 0 ? Math.round((roundedSavings / grossAssetsCNY) * 100) : 0;
+
+  return {
+    liquidAssetsCNY: roundedLiquid,
+    savingsTotalCNY: roundedSavings,
+    grossAssetsCNY,
+    totalDebtsCNY: roundedDebts,
+    netWorthCNY,
+    savingsRatioPercent,
+  };
 }
 
 /**

@@ -1,15 +1,12 @@
 import React, { useState } from 'react';
 import { useFinance } from '../../context/FinanceContext';
 import {
-  Sliders,
   DollarSign,
   Database,
   Download,
   Upload,
   RefreshCw,
   Check,
-  AlertCircle,
-  Shield,
   User,
 } from 'lucide-react';
 
@@ -26,6 +23,7 @@ export const SettingsView: React.FC = () => {
   const [arsRate, setArsRate] = useState(exchangeRates.CNY_TO_ARS.toString());
   const [rateSavedMessage, setRateSavedMessage] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const handleSaveRates = (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +45,7 @@ export const SettingsView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `bloom_finance_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `sope_backup_${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -63,9 +61,9 @@ export const SettingsView: React.FC = () => {
       const content = event.target?.result as string;
       const success = importDataJSON(content);
       if (success) {
-        setImportMessage('¡Copia de seguridad restaurada con éxito!');
+        setImportMessage('¡Copia de seguridad de Sope restaurada con éxito!');
       } else {
-        setImportMessage('Error: el archivo no tiene el formato JSON válido de Bloom Finance.');
+        setImportMessage('Error: el archivo no tiene el formato JSON válido de Sope.');
       }
       setTimeout(() => setImportMessage(null), 3000);
     };
@@ -249,15 +247,8 @@ export const SettingsView: React.FC = () => {
             />
           </label>
 
-          {/* Reset to Initial Seed Data */}
-          <button
-            onClick={() => {
-              if (window.confirm('¿Deseas restablecer todos los datos a la configuración inicial recomendada (¥10.000 disponibles, compromisos previstos ¥8.957 y Safe to Spend ¥1.043)?')) {
-                resetToDefaults();
-              }
-            }}
-            className="p-4 rounded-2xl border border-[#B96B74]/20 bg-[#FFF9F9] hover:bg-[#FDF0EE] text-left transition-colors flex flex-col justify-between"
-          >
+          {/* Reset to Initial Seed Data (Two-step inline confirmation) */}
+          <div className="p-4 rounded-2xl border border-[#B96B74]/20 bg-[#FFF9F9] text-left flex flex-col justify-between">
             <div>
               <RefreshCw className="w-5 h-5 text-[#B96B74] mb-2" />
               <span className="font-semibold text-xs text-[#6B282F] block">
@@ -267,7 +258,41 @@ export const SettingsView: React.FC = () => {
                 Recarga los datos iniciales exactos de tu presupuesto (¥10.000 CNY y UDE).
               </p>
             </div>
-          </button>
+
+            <div className="mt-3 pt-2 border-t border-[#B96B74]/15">
+              {confirmReset ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetToDefaults();
+                      setConfirmReset(false);
+                      setImportMessage('Datos restablecidos a la configuración inicial.');
+                      setTimeout(() => setImportMessage(null), 3000);
+                    }}
+                    className="px-3 py-1.5 bg-[#B96B74] text-white rounded-lg text-[11px] font-semibold"
+                  >
+                    Sí, restablecer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="px-2.5 py-1.5 text-[11px] text-[#8E6554] hover:text-[#46261A]"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  className="text-xs font-semibold text-[#B96B74] hover:underline"
+                >
+                  Restablecer valores
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </section>
     </div>

@@ -94,7 +94,7 @@ export const AccountsView: React.FC = () => {
             className="flex items-center gap-1.5 px-4 py-2 bg-[#663A29] hover:bg-[#46261A] text-[#FBF5DB] rounded-xl text-xs font-semibold shadow-xs transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Nueva Cuenta</span>
+            <span>Nueva Cuenta</span>
           </button>
         </div>
       </div>

@@ -1,7 +1,8 @@
 import React from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { formatMoney } from '../utils/finance';
-import { Bell, ShieldCheck, AlertCircle, Sparkles } from 'lucide-react';
+import { Bell, Sparkles } from 'lucide-react';
+import { CorgiLogo } from './CorgiLogo';
 
 interface HeaderProps {
   activeTab: string;
@@ -18,6 +19,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onOpenQuickAdd, onOpe
     transactions: { title: 'Transacciones', subtitle: 'Historial y registro multimoneda' },
     budgets: { title: 'Presupuestos', subtitle: 'Límites mensuales por categoría' },
     accounts: { title: 'Cuentas', subtitle: 'Billeteras y bancos en CNY, USD y ARS' },
+    savings: { title: 'Ahorro y Patrimonio', subtitle: 'Reservas de ahorro y balance neto consolidado' },
     goals: { title: 'Objetivos', subtitle: 'Metas de ahorro y proyectos personales' },
     debts: { title: 'Deudas y Pagos', subtitle: 'Control de obligaciones y calendario' },
     income: { title: 'Ingresos Freelance', subtitle: 'Proyectos, servicios y facturación' },
@@ -26,7 +28,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onOpenQuickAdd, onOpe
     settings: { title: 'Ajustes', subtitle: 'Tipos de cambio y copias de seguridad' },
   };
 
-  const current = tabTitles[activeTab] || { title: 'Bloom Finance', subtitle: 'Sistema Operativo' };
+  const current = tabTitles[activeTab] || { title: 'Sope', subtitle: 'Sistema Operativo' };
 
   return (
     <header className="sticky top-0 z-30 bg-[#FBF5DB]/90 backdrop-blur-md border-b border-[#663A29]/10 px-4 md:px-8 py-3.5 transition-all">
@@ -42,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onOpenQuickAdd, onOpe
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
+          <CorgiLogo className="w-8 h-8 md:hidden" />
           <div>
             <h1 className="text-xl md:text-2xl font-serif-display font-medium text-[#46261A] tracking-tight">
               {current.title}

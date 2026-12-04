@@ -135,7 +135,7 @@ export const IncomeView: React.FC = () => {
           className="flex items-center gap-1.5 px-4 py-2 bg-[#663A29] hover:bg-[#46261A] text-[#FBF5DB] rounded-xl text-xs font-semibold shadow-xs transition-colors self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>+ Nuevo Proyecto Freelance</span>
+          <span>Nuevo Proyecto Freelance</span>
         </button>
       </div>
 

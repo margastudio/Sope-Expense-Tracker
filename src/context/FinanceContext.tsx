@@ -9,6 +9,7 @@ import {
   FreelanceProject,
   Goal,
   PlannedCommitment,
+  SavingVault,
   Transaction,
 } from '../types/finance';
 import {
@@ -19,15 +20,19 @@ import {
   INITIAL_EXCHANGE_RATES,
   INITIAL_FREELANCE_PROJECTS,
   INITIAL_GOALS,
+  INITIAL_SAVINGS,
   INITIAL_TRANSACTIONS,
 } from '../data/initialData';
 import {
+  calculateNetWorthBreakdown,
   calculateSafeToSpend,
   convertCurrency,
+  NetWorthBreakdown,
   SafeToSpendResult,
 } from '../utils/finance';
 
-const STORAGE_KEY = 'bloom_finance_state_v1';
+const STORAGE_KEY = 'sope_finance_state_v1';
+const LEGACY_STORAGE_KEY = 'bloom_finance_state_v1';
 
 interface FinanceContextType {
   accounts: Account[];
@@ -37,9 +42,13 @@ interface FinanceContextType {
   goals: Goal[];
   freelanceProjects: FreelanceProject[];
   commitments: PlannedCommitment[];
+  savings: SavingVault[];
   exchangeRates: ExchangeRates;
   totalLiquidBalanceCNY: number;
+  totalSavingsCNY: number;
+  totalDebtsCNY: number;
   totalNetWorthCNY: number;
+  netWorthBreakdown: NetWorthBreakdown;
   safeToSpendResult: SafeToSpendResult;
   monthlyIncomeCNY: number;
   monthlyExpensesCNY: number;
@@ -53,6 +62,11 @@ interface FinanceContextType {
   updateAccount: (account: Account) => void;
   deleteAccount: (id: string) => void;
   transferBetweenAccounts: (fromId: string, toId: string, amount: number, notes?: string) => void;
+  addSavingVault: (data: Omit<SavingVault, 'id' | 'updatedAt'>) => void;
+  updateSavingVault: (vault: SavingVault) => void;
+  deleteSavingVault: (id: string) => void;
+  depositToSaving: (vaultId: string, sourceAccountId: string | 'external', amount: number, notes?: string) => void;
+  withdrawFromSaving: (vaultId: string, targetAccountId: string, amount: number, notes?: string) => void;
   updateBudget: (categoryId: string, monthlyBudgetCNY: number) => void;
   addDebt: (data: Omit<Debt, 'id' | 'exchangeRateToCNY' | 'pendingBalanceCNY'>) => void;
   payDebtInstallment: (debtId: string, accountId: string, amount: number) => void;
@@ -76,9 +90,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Try to load persisted data from localStorage
   const loadInitialState = () => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        return {
+          accounts: parsed.accounts || INITIAL_ACCOUNTS,
+          transactions: parsed.transactions || INITIAL_TRANSACTIONS,
+          categories: parsed.categories || INITIAL_BUDGET_CATEGORIES,
+          debts: parsed.debts || INITIAL_DEBTS,
+          goals: parsed.goals || INITIAL_GOALS,
+          freelanceProjects: parsed.freelanceProjects || INITIAL_FREELANCE_PROJECTS,
+          commitments: parsed.commitments || INITIAL_COMMITMENTS,
+          savings: parsed.savings || INITIAL_SAVINGS,
+          exchangeRates: parsed.exchangeRates || INITIAL_EXCHANGE_RATES,
+        };
       }
     } catch (e) {
       console.warn('Error reading from localStorage, using seed defaults', e);
@@ -91,6 +116,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       goals: INITIAL_GOALS,
       freelanceProjects: INITIAL_FREELANCE_PROJECTS,
       commitments: INITIAL_COMMITMENTS,
+      savings: INITIAL_SAVINGS,
       exchangeRates: INITIAL_EXCHANGE_RATES,
     };
   };
@@ -104,6 +130,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [goals, setGoals] = useState<Goal[]>(initial.goals);
   const [freelanceProjects, setFreelanceProjects] = useState<FreelanceProject[]>(initial.freelanceProjects);
   const [commitments, setCommitments] = useState<PlannedCommitment[]>(initial.commitments);
+  const [savings, setSavings] = useState<SavingVault[]>(initial.savings);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRates>(initial.exchangeRates);
 
   // Auto-sync to localStorage
@@ -117,13 +144,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         goals,
         freelanceProjects,
         commitments,
+        savings,
         exchangeRates,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
     } catch (e) {
       console.error('Failed to save state to localStorage', e);
     }
-  }, [accounts, transactions, categories, debts, goals, freelanceProjects, commitments, exchangeRates]);
+  }, [accounts, transactions, categories, debts, goals, freelanceProjects, commitments, savings, exchangeRates]);
 
   // Total liquid money available in CNY
   const totalLiquidBalanceCNY = useMemo(() => {
@@ -142,10 +170,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }, 0);
   }, [debts, exchangeRates]);
 
-  // Net worth = Assets in CNY - Debts in CNY
-  const totalNetWorthCNY = useMemo(() => {
-    return Math.round((totalLiquidBalanceCNY - totalDebtsCNY) * 100) / 100;
-  }, [totalLiquidBalanceCNY, totalDebtsCNY]);
+  // Net worth & Savings consolidated breakdown
+  const netWorthBreakdown = useMemo(() => {
+    return calculateNetWorthBreakdown(totalLiquidBalanceCNY, savings, totalDebtsCNY, exchangeRates);
+  }, [totalLiquidBalanceCNY, savings, totalDebtsCNY, exchangeRates]);
+
+  const totalSavingsCNY = netWorthBreakdown.savingsTotalCNY;
+  const totalNetWorthCNY = netWorthBreakdown.netWorthCNY;
 
   // Active pending transactions (not marked as pagado)
   const pendingTransactionsCNY = useMemo(() => {
@@ -164,13 +195,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Monthly stats (current month)
   const { monthlyIncomeCNY, monthlyExpensesCNY, monthlyBalanceCNY } = useMemo(() => {
-    const currentMonth = new Date().toISOString().slice(0, 7); // e.g. "2026-11"
+    const currentMonth = new Date().toISOString().slice(0, 7);
     let income = 0;
     let expense = 0;
 
     transactions.forEach((tx) => {
       if (tx.status !== 'pagado') return;
-      if (tx.date.startsWith(currentMonth) || tx.date.startsWith('2026-11')) {
+      if (tx.date.startsWith(currentMonth)) {
         if (tx.type === 'ingreso') {
           income += tx.amountCNY;
         } else if (tx.type === 'gasto' || tx.type === 'pago_deuda') {
@@ -383,6 +414,154 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
+  const addSavingVault = (data: Omit<SavingVault, 'id' | 'updatedAt'>) => {
+    const newVault: SavingVault = {
+      ...data,
+      id: `sav-${Date.now()}`,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    setSavings((prev) => [...prev, newVault]);
+  };
+
+  const updateSavingVault = (vault: SavingVault) => {
+    setSavings((prev) =>
+      prev.map((s) =>
+        s.id === vault.id ? { ...vault, updatedAt: new Date().toISOString().slice(0, 10) } : s
+      )
+    );
+  };
+
+  const deleteSavingVault = (id: string) => {
+    setSavings((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const depositToSaving = (
+    vaultId: string,
+    sourceAccountId: string | 'external',
+    amount: number,
+    notes?: string
+  ) => {
+    const vault = savings.find((s) => s.id === vaultId);
+    if (!vault || amount <= 0) return;
+
+    const today = new Date().toISOString().slice(0, 10);
+
+    if (sourceAccountId === 'external') {
+      // External saving deposit (does not deduct from liquid accounts, increases net worth)
+      setSavings((prev) =>
+        prev.map((s) =>
+          s.id === vaultId
+            ? { ...s, balance: Math.round((s.balance + amount) * 100) / 100, updatedAt: today }
+            : s
+        )
+      );
+      return;
+    }
+
+    const sourceAcc = accounts.find((a) => a.id === sourceAccountId);
+    if (!sourceAcc) return;
+
+    // Amount is entered in vault currency; convert to source account currency for debit
+    const debitInSourceCurrency = convertCurrency(amount, vault.currency, sourceAcc.currency, exchangeRates);
+
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === sourceAccountId
+          ? { ...a, balance: Math.round((a.balance - debitInSourceCurrency) * 100) / 100 }
+          : a
+      )
+    );
+
+    setSavings((prev) =>
+      prev.map((s) =>
+        s.id === vaultId
+          ? { ...s, balance: Math.round((s.balance + amount) * 100) / 100, updatedAt: today }
+          : s
+      )
+    );
+
+    // Log internal transfer in transaction history without affecting income/expense totals
+    const rate =
+      vault.currency === 'CNY'
+        ? 1
+        : vault.currency === 'USD'
+        ? exchangeRates.USD_TO_CNY
+        : exchangeRates.ARS_TO_CNY;
+    const amountCNY = convertCurrency(amount, vault.currency, 'CNY', exchangeRates);
+
+    const logTx: Transaction = {
+      id: `tx-${Date.now()}`,
+      description: `Ahorro: ${sourceAcc.name} → ${vault.name}`,
+      amount,
+      currency: vault.currency,
+      categoryGroup: 'PERSONAL',
+      categoryName: 'Reserva de Ahorro',
+      date: today,
+      accountId: sourceAccountId,
+      type: 'transferencia',
+      status: 'pagado',
+      notes: notes || `Transferencia a reserva de ahorro (${vault.location})`,
+      exchangeRateToCNY: rate,
+      amountCNY,
+    };
+    setTransactions((prev) => [logTx, ...prev]);
+  };
+
+  const withdrawFromSaving = (
+    vaultId: string,
+    targetAccountId: string,
+    amount: number,
+    notes?: string
+  ) => {
+    const vault = savings.find((s) => s.id === vaultId);
+    const targetAcc = accounts.find((a) => a.id === targetAccountId);
+    if (!vault || !targetAcc || amount <= 0 || amount > vault.balance) return;
+
+    const today = new Date().toISOString().slice(0, 10);
+    const creditInTargetCurrency = convertCurrency(amount, vault.currency, targetAcc.currency, exchangeRates);
+
+    setSavings((prev) =>
+      prev.map((s) =>
+        s.id === vaultId
+          ? { ...s, balance: Math.max(0, Math.round((s.balance - amount) * 100) / 100), updatedAt: today }
+          : s
+      )
+    );
+
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === targetAccountId
+          ? { ...a, balance: Math.round((a.balance + creditInTargetCurrency) * 100) / 100 }
+          : a
+      )
+    );
+
+    const rate =
+      vault.currency === 'CNY'
+        ? 1
+        : vault.currency === 'USD'
+        ? exchangeRates.USD_TO_CNY
+        : exchangeRates.ARS_TO_CNY;
+    const amountCNY = convertCurrency(amount, vault.currency, 'CNY', exchangeRates);
+
+    const logTx: Transaction = {
+      id: `tx-${Date.now()}`,
+      description: `Retiro ahorro: ${vault.name} → ${targetAcc.name}`,
+      amount,
+      currency: vault.currency,
+      categoryGroup: 'PERSONAL',
+      categoryName: 'Retiro de Ahorro',
+      date: today,
+      accountId: targetAccountId,
+      type: 'transferencia',
+      status: 'pagado',
+      notes: notes || `Retiro desde ${vault.location} hacia liquidez`,
+      exchangeRateToCNY: rate,
+      amountCNY,
+    };
+    setTransactions((prev) => [logTx, ...prev]);
+  };
+
   const updateBudget = (categoryId: string, monthlyBudgetCNY: number) => {
     setCategories((prev) =>
       prev.map((c) => (c.id === categoryId ? { ...c, monthlyBudgetCNY } : c))
@@ -403,7 +582,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const payDebtInstallment = (debtId: string, accountId: string, amount: number) => {
     const debt = debts.find((d) => d.id === debtId);
-    if (!debt) return;
+    if (!debt || amount <= 0) return;
 
     addTransaction({
       description: `Pago cuota deuda: ${debt.creditor}`,
@@ -419,10 +598,24 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       notes: `Pago registrado para ${debt.creditor}`,
     });
 
-    // Check if debt has corresponding commitment in planned commitments
-    setCommitments((prev) =>
-      prev.map((c) => (c.concept.toLowerCase().includes('ude') ? { ...c, status: 'Pagado' } : c))
-    );
+    // Update corresponding planned commitment accurately (full vs partial payment)
+    const paidCNY = convertCurrency(amount, debt.currency, 'CNY', exchangeRates);
+    const remainingAfterPayment = Math.max(0, debt.pendingBalance - amount);
+
+    if (debt.creditor.toLowerCase().includes('ude')) {
+      setCommitments((prev) =>
+        prev.map((c) => {
+          if (!c.concept.toLowerCase().includes('ude')) return c;
+          if (remainingAfterPayment <= 0) {
+            return { ...c, status: 'Pagado' };
+          }
+          return {
+            ...c,
+            amountCNY: Math.max(0, Math.round((c.amountCNY - paidCNY) * 100) / 100),
+          };
+        })
+      );
+    }
   };
 
   const addGoal = (data: Omit<Goal, 'id'>) => {
@@ -521,8 +714,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setGoals(INITIAL_GOALS);
     setFreelanceProjects(INITIAL_FREELANCE_PROJECTS);
     setCommitments(INITIAL_COMMITMENTS);
+    setSavings(INITIAL_SAVINGS);
     setExchangeRates(INITIAL_EXCHANGE_RATES);
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   };
 
   const exportDataJSON = () => {
@@ -534,6 +729,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       goals,
       freelanceProjects,
       commitments,
+      savings,
       exchangeRates,
       exportedAt: new Date().toISOString(),
     };
@@ -551,6 +747,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (parsed.goals) setGoals(parsed.goals);
         if (parsed.freelanceProjects) setFreelanceProjects(parsed.freelanceProjects);
         if (parsed.commitments) setCommitments(parsed.commitments);
+        if (parsed.savings) setSavings(parsed.savings);
         if (parsed.exchangeRates) setExchangeRates(parsed.exchangeRates);
         return true;
       }
@@ -571,9 +768,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         goals,
         freelanceProjects,
         commitments,
+        savings,
         exchangeRates,
         totalLiquidBalanceCNY,
+        totalSavingsCNY,
+        totalDebtsCNY,
         totalNetWorthCNY,
+        netWorthBreakdown,
         safeToSpendResult,
         monthlyIncomeCNY,
         monthlyExpensesCNY,
@@ -586,6 +787,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateAccount,
         deleteAccount,
         transferBetweenAccounts,
+        addSavingVault,
+        updateSavingVault,
+        deleteSavingVault,
+        depositToSaving,
+        withdrawFromSaving,
         updateBudget,
         addDebt,
         payDebtInstallment,

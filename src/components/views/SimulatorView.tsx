@@ -7,11 +7,6 @@ import {
   AlertTriangle,
   TrendingUp,
   ShieldCheck,
-  CheckCircle,
-  HelpCircle,
-  Sliders,
-  DollarSign,
-  ArrowRight,
 } from 'lucide-react';
 
 export const SimulatorView: React.FC = () => {
@@ -20,7 +15,6 @@ export const SimulatorView: React.FC = () => {
     commitments,
     freelanceProjects,
     exchangeRates,
-    categories,
     goals,
   } = useFinance();
 
@@ -155,7 +149,7 @@ export const SimulatorView: React.FC = () => {
               {currentScenarioData.runwayDays} días
             </p>
             <p className="text-xs text-[#8E6554] mt-1">
-              Aproximadamente {runway.months} meses manteniendo el ritmo actual de compromisos esenciales.
+              Aproximadamente {(Math.round((currentScenarioData.runwayDays / 30) * 10) / 10)} meses manteniendo el ritmo actual de compromisos esenciales (base sin ingresos: {runway.months} meses).
             </p>
           </div>
           <div className="mt-4 pt-3 border-t border-[#663A29]/8 text-[11px] text-[#8E6554]">

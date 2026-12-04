@@ -1,16 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { useFinance } from '../../context/FinanceContext';
-import { Currency, Transaction, TransactionType } from '../../types/finance';
+import { Transaction } from '../../types/finance';
 import { formatMoney } from '../../utils/finance';
 import {
   Search,
-  Filter,
   Download,
   Trash2,
   Edit2,
-  CheckCircle,
-  Clock,
-  ArrowUpDown,
   Plus,
 } from 'lucide-react';
 
@@ -22,7 +18,6 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
   const {
     transactions,
     accounts,
-    categories,
     deleteTransaction,
     updateTransaction,
   } = useFinance();
@@ -32,6 +27,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
   const [filterCurrency, setFilterCurrency] = useState<string>('all');
   const [filterGroup, setFilterGroup] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
   // Filtered transactions
@@ -54,10 +51,13 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
       if (filterGroup !== 'all' && t.categoryGroup !== filterGroup) return false;
       // Status
       if (filterStatus !== 'all' && t.status !== filterStatus) return false;
+      // Date Range
+      if (dateFrom && t.date < dateFrom) return false;
+      if (dateTo && t.date > dateTo) return false;
 
       return true;
     });
-  }, [transactions, searchTerm, filterType, filterCurrency, filterGroup, filterStatus]);
+  }, [transactions, searchTerm, filterType, filterCurrency, filterGroup, filterStatus, dateFrom, dateTo]);
 
   // Export to CSV
   const handleExportCSV = () => {
@@ -98,7 +98,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `bloom_transacciones_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `sope_transacciones_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -131,7 +131,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
             className="flex items-center gap-1.5 px-4 py-2 bg-[#663A29] hover:bg-[#46261A] text-[#FBF5DB] rounded-xl text-xs font-semibold shadow-xs transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Nueva Transacción</span>
+            <span>Nueva Transacción</span>
           </button>
         </div>
       </div>
@@ -219,6 +219,49 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
               <option value="pendiente">Pendiente</option>
             </select>
           </div>
+        </div>
+
+        {/* Date Range Filters */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1 text-xs items-end">
+          <div>
+            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+              Desde fecha
+            </label>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="w-full px-2.5 py-1.5 bg-[#FAF4E4]/60 border border-[#663A29]/15 rounded-lg text-[#46261A] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+              Hasta fecha
+            </label>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="w-full px-2.5 py-1.5 bg-[#FAF4E4]/60 border border-[#663A29]/15 rounded-lg text-[#46261A] focus:outline-none"
+            />
+          </div>
+          {(searchTerm || filterType !== 'all' || filterCurrency !== 'all' || filterGroup !== 'all' || filterStatus !== 'all' || dateFrom || dateTo) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm('');
+                setFilterType('all');
+                setFilterCurrency('all');
+                setFilterGroup('all');
+                setFilterStatus('all');
+                setDateFrom('');
+                setDateTo('');
+              }}
+              className="px-3 py-1.5 text-xs font-semibold text-[#663A29] hover:bg-[#FAF4E4] border border-[#663A29]/15 rounded-lg transition-colors"
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
       </div>
 

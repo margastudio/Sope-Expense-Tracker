@@ -5,9 +5,10 @@ import {
   calculateRunway,
   convertCurrency,
   calculateFreelanceScenarios,
+  calculateNetWorthBreakdown,
   DEFAULT_EXCHANGE_RATES,
 } from './finance.ts';
-import { PlannedCommitment, FreelanceProject } from '../types/finance.ts';
+import { PlannedCommitment, FreelanceProject, SavingVault } from '../types/finance.ts';
 
 test('convertCurrency converts accurately between CNY, USD and ARS', () => {
   // USD to CNY
@@ -107,3 +108,35 @@ test('calculateFreelanceScenarios does NOT add potential or uncollected projects
   assert.equal(optimista.incoming, 15440);
   assert.equal(optimista.projectedLiquidity, 16483);
 });
+
+test('calculateNetWorthBreakdown consolidates liquid assets, multi-currency savings, and debts accurately', () => {
+  const savings: SavingVault[] = [
+    {
+      id: 's1',
+      name: 'Reserva CNY',
+      category: 'emergencia',
+      currency: 'CNY',
+      balance: 2000,
+      location: 'Alipay Yu\'e Bao',
+      updatedAt: '2026-12-03',
+    },
+    {
+      id: 's2',
+      name: 'Reserva USD',
+      category: 'largo_plazo',
+      currency: 'USD',
+      balance: 100,
+      location: 'Wise Jar',
+      updatedAt: '2026-12-03',
+    },
+  ];
+
+  const breakdown = calculateNetWorthBreakdown(10000, savings, 4729, DEFAULT_EXCHANGE_RATES);
+  assert.equal(breakdown.liquidAssetsCNY, 10000);
+  assert.equal(breakdown.savingsTotalCNY, 2724);
+  assert.equal(breakdown.grossAssetsCNY, 12724);
+  assert.equal(breakdown.totalDebtsCNY, 4729);
+  assert.equal(breakdown.netWorthCNY, 7995);
+  assert.equal(breakdown.savingsRatioPercent, 21);
+});
+

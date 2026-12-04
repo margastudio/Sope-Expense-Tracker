@@ -116,3 +116,19 @@ export interface FinancialAlert {
   message: string;
   date?: string;
 }
+
+export type SavingCategory = 'emergencia' | 'objetivo' | 'inversion' | 'largo_plazo' | 'general';
+
+export interface SavingVault {
+  id: string;
+  name: string;
+  category: SavingCategory;
+  currency: Currency;
+  balance: number;
+  targetAmount?: number;
+  annualYieldRate?: number;
+  location: string;
+  notes?: string;
+  updatedAt: string;
+}
+
