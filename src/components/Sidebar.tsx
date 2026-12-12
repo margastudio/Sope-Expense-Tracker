@@ -12,8 +12,10 @@ import {
   Sliders,
   PiggyBank,
   X,
+  Cloud,
 } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
+import { useAuth } from '../context/AuthContext';
 import { CorgiLogo } from './CorgiLogo';
 
 interface SidebarProps {
@@ -21,6 +23,7 @@ interface SidebarProps {
   onSelectTab: (tab: string) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  onOpenAuth: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -28,8 +31,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   mobileOpen,
   onCloseMobile,
+  onOpenAuth,
 }) => {
-  const { exchangeRates } = useFinance();
+  const { exchangeRates, syncStatus } = useFinance();
+  const { user } = useAuth();
 
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -129,8 +134,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
 
-            {/* User Profile footnote */}
-            <div className="mt-4 px-2 flex items-center justify-between text-xs text-[#8E6554]">
+            {/* Supabase Account & Profile trigger */}
+            <div className="mt-4 pt-3 border-t border-[#663A29]/10">
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenAuth();
+                  onCloseMobile();
+                }}
+                className="w-full p-2.5 rounded-xl bg-[#FFFDF8] hover:bg-[#F5EEDC] border border-[#663A29]/12 flex items-center justify-between gap-2 text-left transition-colors"
+              >
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-[#46261A] truncate">
+                    {user ? user.email : 'Conectar Supabase'}
+                  </span>
+                  <span className="block text-[11px] text-[#8E6554]">
+                    {user
+                      ? syncStatus === 'syncing'
+                        ? 'Sincronizando...'
+                        : 'Cuenta sincronizada'
+                      : 'Iniciar sesión · Sync'}
+                  </span>
+                </div>
+                <Cloud className="w-4 h-4 text-[#663A29] shrink-0" />
+              </button>
+            </div>
+
+            <div className="mt-3 px-2 flex items-center justify-between text-xs text-[#8E6554]">
               <span className="font-medium text-[#46261A]">Marga Studio</span>
               <span className="text-[11px]">Shanghai / Remoto</span>
             </div>

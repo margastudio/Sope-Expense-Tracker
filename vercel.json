@@ -5,6 +5,58 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/.well-known/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/mcp",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/authorize",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/token",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/register",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/revoke",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/oauth/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/public-config",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/gemini/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/mcp",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/expenses",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/sync/local",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/index"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

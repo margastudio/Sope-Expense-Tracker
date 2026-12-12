@@ -10,14 +10,17 @@ import {
   Target,
   CreditCard,
   Wallet,
+  Upload,
 } from 'lucide-react';
+import { GeminiQuickInput } from '../GeminiQuickInput';
 
 interface OverviewViewProps {
   onNavigate: (tab: string) => void;
   onOpenQuickAdd: () => void;
+  onOpenAuth?: () => void;
 }
 
-export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate }) => {
+export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onOpenAuth }) => {
   const {
     totalLiquidBalanceCNY,
     totalSavingsCNY,
@@ -32,6 +35,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate }) => {
     debts,
     categories,
     transactions,
+    needsInitialUpload,
+    uploadLocalToSupabase,
+    syncStatus,
   } = useFinance();
 
   // Total planned commitments sum
@@ -55,12 +61,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate }) => {
         <div className="relative z-10">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-[#663A29]/10">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-[11px] uppercase tracking-widest font-semibold text-[#8E6554]">
                   Cálculo de Liquidez Real · No confundir saldo bancario con dinero libre
                 </span>
-                <span className="text-xs text-[#8E6554]">·</span>
-                <span className="text-xs font-medium text-[#663A29]">Moneda Base: CNY</span>
+                <span className="hidden sm:inline text-xs text-[#8E6554]">·</span>
+                <span className="text-xs font-medium text-[#663A29] whitespace-nowrap">Moneda Base: CNY</span>
               </div>
               <h2 className="text-3xl md:text-5xl font-serif-display font-bold text-[#46261A] tracking-tight mt-1">
                 Safe to Spend: {formatMoney(safeToSpendResult.safeToSpend, 'CNY')}
@@ -152,6 +158,42 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate }) => {
           </div>
         </div>
       </section>
+
+      {needsInitialUpload && (
+        <section className="bg-[#FFF7E8] border border-[#D4A359]/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#6A4712]">
+          <div>
+            <p className="font-semibold">Tu cuenta de Supabase está lista para recibir tus movimientos actuales</p>
+            <p className="mt-0.5 opacity-90">
+              Subí tus cuentas y movimientos locales a Supabase sin duplicar ni perder datos.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={syncStatus === 'syncing'}
+              onClick={() => void uploadLocalToSupabase()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#663A29] text-[#FBF5DB] rounded-xl font-semibold hover:bg-[#46261A] disabled:opacity-50 whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Subir datos a Supabase</span>
+            </button>
+            {onOpenAuth && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="px-3 py-2 text-[#663A29] font-semibold hover:underline whitespace-nowrap"
+              >
+                Ver cuenta
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* 1.5 ASISTENTE GEMINI PARA REGISTRO AUTOMÁTICO                 */}
+      {/* ------------------------------------------------------------- */}
+      <GeminiQuickInput />
 
       {/* ------------------------------------------------------------- */}
       {/* 2. STATS ROW: PATRIMONIO, GASTOS, INGRESOS, BALANCE           */}

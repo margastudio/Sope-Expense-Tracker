@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import {
   Account,
   BudgetCategory,
@@ -11,6 +11,8 @@ import {
   PlannedCommitment,
   SavingVault,
   Transaction,
+  TransactionStatus,
+  TransactionType,
 } from '../types/finance';
 import {
   INITIAL_ACCOUNTS,
@@ -30,9 +32,30 @@ import {
   NetWorthBreakdown,
   SafeToSpendResult,
 } from '../utils/finance';
+import { useAuth } from './AuthContext';
+import {
+  deleteAccountInSupabase,
+  deleteTransactionInSupabase,
+  fetchUserFinanceFromSupabase,
+  mapDbTransactionToApp,
+  mergeTransactionsUnique,
+  uploadLocalStateToSupabaseApi,
+  upsertAccountInSupabase,
+  upsertTransactionInSupabase,
+  type DbTransactionRow,
+} from '../lib/supabaseFinanceSync';
 
 const STORAGE_KEY = 'sope_finance_state_v1';
 const LEGACY_STORAGE_KEY = 'bloom_finance_state_v1';
+
+export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';
+
+export interface GeminiCommandOutcome {
+  ok: boolean;
+  reply: string;
+  recordedTransactions: Transaction[];
+  error?: string;
+}
 
 interface FinanceContextType {
   accounts: Account[];
@@ -54,8 +77,17 @@ interface FinanceContextType {
   monthlyExpensesCNY: number;
   monthlyBalanceCNY: number;
   alerts: FinancialAlert[];
+  // Cloud & Gemini state
+  syncStatus: SyncStatus;
+  lastSyncedAt: string | null;
+  syncError: string | null;
+  needsInitialUpload: boolean;
+  lastSyncMessage: string | null;
+  syncFromSupabase: () => Promise<void>;
+  uploadLocalToSupabase: () => Promise<{ ok: boolean; message: string }>;
+  submitGeminiCommand: (message: string) => Promise<GeminiCommandOutcome>;
   // Actions
-  addTransaction: (data: Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'>) => void;
+  addTransaction: (data: Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'>) => Transaction;
   updateTransaction: (transaction: Transaction) => void;
   deleteTransaction: (id: string) => void;
   addAccount: (data: Omit<Account, 'id'>) => void;
@@ -121,6 +153,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   };
 
+  const { supabase, session, user } = useAuth();
   const initial = loadInitialState();
 
   const [accounts, setAccounts] = useState<Account[]>(initial.accounts);
@@ -132,6 +165,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [commitments, setCommitments] = useState<PlannedCommitment[]>(initial.commitments);
   const [savings, setSavings] = useState<SavingVault[]>(initial.savings);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRates>(initial.exchangeRates);
+
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [needsInitialUpload, setNeedsInitialUpload] = useState(false);
+  const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
+  const lastPulledUserRef = useRef<string | null>(null);
 
   // Auto-sync to localStorage
   useEffect(() => {
@@ -268,44 +308,137 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [safeToSpendResult, debts, commitments]);
 
   // -------------------------------------------------------------
-  // ACTIONS
+  // SUPABASE DIRECT READ / SYNC
   // -------------------------------------------------------------
 
-  const addTransaction = (data: Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'>) => {
-    const rate = data.currency === 'CNY' ? 1 : data.currency === 'USD' ? exchangeRates.USD_TO_CNY : exchangeRates.ARS_TO_CNY;
-    const amountCNY = convertCurrency(data.amount, data.currency, 'CNY', exchangeRates);
-
-    const newTx: Transaction = {
-      ...data,
-      id: `tx-${Date.now()}`,
-      exchangeRateToCNY: rate,
-      amountCNY,
-    };
-
-    setTransactions((prev) => [newTx, ...prev]);
-
-    // If already paid, adjust accounts and goals/debts
-    if (newTx.status === 'pagado') {
-      applyTransactionEffects(newTx, 1);
+  const syncFromSupabase = useCallback(async () => {
+    if (!supabase || !user?.id) {
+      setSyncStatus('local');
+      return;
     }
-  };
+
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const snapshot = await fetchUserFinanceFromSupabase(supabase, user.id, exchangeRates);
+      const hasCloudCore = snapshot.accounts.length > 0 || snapshot.transactions.length > 0;
+
+      if (hasCloudCore) {
+        if (snapshot.accounts.length > 0) setAccounts(snapshot.accounts);
+        setTransactions(snapshot.transactions);
+        if (snapshot.debts) setDebts(snapshot.debts);
+        if (snapshot.goals) setGoals(snapshot.goals);
+        if (snapshot.savings) setSavings(snapshot.savings);
+        if (snapshot.commitments) setCommitments(snapshot.commitments);
+        if (snapshot.freelanceProjects) setFreelanceProjects(snapshot.freelanceProjects);
+        setNeedsInitialUpload(false);
+        setLastSyncMessage(
+          `Sincronizado con Supabase (${snapshot.transactions.length} movimientos, ${snapshot.accounts.length} cuentas).`
+        );
+      } else {
+        setNeedsInitialUpload(true);
+        setLastSyncMessage(
+          'Tu cuenta de Supabase aún no tiene movimientos. Puedes subir tus datos locales sin duplicarlos.'
+        );
+      }
+
+      setSyncStatus('synced');
+      setLastSyncedAt(new Date().toISOString());
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Error sincronizando con Supabase');
+    }
+  }, [supabase, user?.id, exchangeRates]);
+
+  useEffect(() => {
+    if (!supabase || !user?.id) {
+      lastPulledUserRef.current = null;
+      setSyncStatus('local');
+      setNeedsInitialUpload(false);
+      return;
+    }
+    if (lastPulledUserRef.current !== user.id) {
+      lastPulledUserRef.current = user.id;
+      void syncFromSupabase();
+    }
+  }, [supabase, user?.id, syncFromSupabase]);
+
+  const uploadLocalToSupabase = useCallback(async () => {
+    if (!session?.access_token || !user?.id) {
+      return { ok: false, message: 'Inicia sesión en Supabase antes de sincronizar.' };
+    }
+
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const res = await uploadLocalStateToSupabaseApi(
+        session.access_token,
+        accounts,
+        transactions
+      );
+      await syncFromSupabase();
+      const msg = `Sincronización completada: ${res.accounts_synced} cuentas, ${res.transactions_created} movimientos nuevos y ${res.transactions_already_synced} ya existentes.`;
+      setLastSyncMessage(msg);
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al subir datos locales';
+      setSyncStatus('error');
+      setSyncError(msg);
+      return { ok: false, message: msg };
+    }
+  }, [session?.access_token, user?.id, accounts, transactions, syncFromSupabase]);
+
+  const persistAccountChanges = useCallback(
+    (updatedAccounts: Account[]) => {
+      if (!supabase || !user?.id) return;
+      for (const acc of updatedAccounts) {
+        void upsertAccountInSupabase(supabase, user.id, acc).catch((err) => {
+          setSyncError(err instanceof Error ? err.message : 'Error sincronizando cuenta');
+        });
+      }
+    },
+    [supabase, user?.id]
+  );
+
+  const computeAccountUpdatesForTransaction = useCallback(
+    (currentAccounts: Account[], tx: Transaction, direction: 1 | -1): Account[] => {
+      const changed: Account[] = [];
+      currentAccounts.forEach((acc) => {
+        if (tx.type === 'transferencia' && tx.targetAccountId) {
+          if (acc.id === tx.accountId) {
+            changed.push({ ...acc, balance: Math.round((acc.balance - tx.amount * direction) * 100) / 100 });
+          } else if (acc.id === tx.targetAccountId) {
+            const converted = convertCurrency(tx.amount, tx.currency, acc.currency, exchangeRates);
+            changed.push({ ...acc, balance: Math.round((acc.balance + converted * direction) * 100) / 100 });
+          }
+        } else if (acc.id === tx.accountId) {
+          const delta = tx.type === 'ingreso' ? tx.amount * direction : -tx.amount * direction;
+          changed.push({ ...acc, balance: Math.round((acc.balance + delta) * 100) / 100 });
+        }
+      });
+      return changed;
+    },
+    [exchangeRates]
+  );
+
+  // -------------------------------------------------------------
+  // ACTIONS
+  // -------------------------------------------------------------
 
   const applyTransactionEffects = (tx: Transaction, direction: 1 | -1) => {
     // 1. Account balances
     if (tx.type === 'transferencia' && tx.targetAccountId) {
-      // Transfer between own accounts
       setAccounts((prev) =>
         prev.map((acc) => {
           if (acc.id === tx.accountId) {
-            return { ...acc, balance: acc.balance - tx.amount * direction };
+            return { ...acc, balance: Math.round((acc.balance - tx.amount * direction) * 100) / 100 };
           }
           if (acc.id === tx.targetAccountId) {
-            // Convert to target account currency if needed
             const sourceCurrency = tx.currency;
             const targetAcc = prev.find((a) => a.id === tx.targetAccountId);
             const targetCurr = targetAcc ? targetAcc.currency : sourceCurrency;
             const converted = convertCurrency(tx.amount, sourceCurrency, targetCurr, exchangeRates);
-            return { ...acc, balance: acc.balance + converted * direction };
+            return { ...acc, balance: Math.round((acc.balance + converted * direction) * 100) / 100 };
           }
           return acc;
         })
@@ -357,10 +490,45 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const addTransaction = (data: Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'>): Transaction => {
+    const rate = data.currency === 'CNY' ? 1 : data.currency === 'USD' ? exchangeRates.USD_TO_CNY : exchangeRates.ARS_TO_CNY;
+    const amountCNY = convertCurrency(data.amount, data.currency, 'CNY', exchangeRates);
+
+    const newTx: Transaction = {
+      ...data,
+      id: `tx-${crypto.randomUUID()}`,
+      exchangeRateToCNY: rate,
+      amountCNY,
+    };
+
+    setTransactions((prev) => [newTx, ...prev]);
+
+    if (newTx.status === 'pagado') {
+      applyTransactionEffects(newTx, 1);
+      const changedAccs = computeAccountUpdatesForTransaction(accounts, newTx, 1);
+      persistAccountChanges(changedAccs);
+    }
+
+    if (supabase && user?.id) {
+      void upsertTransactionInSupabase(supabase, user.id, newTx).then(() => {
+        setLastSyncedAt(new Date().toISOString());
+        setSyncStatus('synced');
+      }).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err instanceof Error ? err.message : 'Error guardando movimiento en Supabase');
+      });
+    }
+
+    return newTx;
+  };
+
   const updateTransaction = (updatedTx: Transaction) => {
     const oldTx = transactions.find((t) => t.id === updatedTx.id);
+    let workingAccounts = accounts;
     if (oldTx && oldTx.status === 'pagado') {
       applyTransactionEffects(oldTx, -1);
+      const reverted = computeAccountUpdatesForTransaction(workingAccounts, oldTx, -1);
+      workingAccounts = workingAccounts.map((a) => reverted.find((r) => r.id === a.id) || a);
     }
     const rate = updatedTx.currency === 'CNY' ? 1 : updatedTx.currency === 'USD' ? exchangeRates.USD_TO_CNY : exchangeRates.ARS_TO_CNY;
     const amountCNY = convertCurrency(updatedTx.amount, updatedTx.currency, 'CNY', exchangeRates);
@@ -368,31 +536,231 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     if (finalized.status === 'pagado') {
       applyTransactionEffects(finalized, 1);
+      const applied = computeAccountUpdatesForTransaction(workingAccounts, finalized, 1);
+      persistAccountChanges(applied);
+    } else if (oldTx && oldTx.status === 'pagado') {
+      persistAccountChanges(
+        workingAccounts.filter((a) => accounts.some((orig) => orig.id === a.id && orig.balance !== a.balance))
+      );
     }
 
     setTransactions((prev) => prev.map((t) => (t.id === finalized.id ? finalized : t)));
+
+    if (supabase && user?.id) {
+      void upsertTransactionInSupabase(supabase, user.id, finalized).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Error actualizando movimiento en Supabase');
+      });
+    }
   };
 
   const deleteTransaction = (id: string) => {
     const tx = transactions.find((t) => t.id === id);
     if (tx && tx.status === 'pagado') {
       applyTransactionEffects(tx, -1);
+      const reverted = computeAccountUpdatesForTransaction(accounts, tx, -1);
+      persistAccountChanges(reverted);
     }
     setTransactions((prev) => prev.filter((t) => t.id !== id));
+
+    if (supabase && user?.id) {
+      void deleteTransactionInSupabase(supabase, user.id, id).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Error eliminando movimiento en Supabase');
+      });
+    }
   };
 
   const addAccount = (data: Omit<Account, 'id'>) => {
-    const newAcc: Account = { ...data, id: `acc-${Date.now()}` };
+    const prefix = user?.id ? `acc-${user.id.slice(0, 8)}-${Date.now()}` : `acc-${Date.now()}`;
+    const newAcc: Account = { ...data, id: prefix };
     setAccounts((prev) => [...prev, newAcc]);
+    if (supabase && user?.id) {
+      void upsertAccountInSupabase(supabase, user.id, newAcc).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Error guardando cuenta en Supabase');
+      });
+    }
   };
 
   const updateAccount = (acc: Account) => {
     setAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)));
+    if (supabase && user?.id) {
+      void upsertAccountInSupabase(supabase, user.id, acc).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Error actualizando cuenta en Supabase');
+      });
+    }
   };
 
   const deleteAccount = (id: string) => {
     setAccounts((prev) => prev.filter((a) => a.id !== id));
+    if (supabase && user?.id) {
+      void deleteAccountInSupabase(supabase, user.id, id).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Error eliminando cuenta en Supabase');
+      });
+    }
   };
+
+  const submitGeminiCommand = useCallback(
+    async (message: string): Promise<GeminiCommandOutcome> => {
+      const trimmed = message.trim();
+      if (!trimmed) {
+        return {
+          ok: false,
+          reply: 'Escribe un movimiento para que Gemini lo anote.',
+          recordedTransactions: [],
+          error: 'Mensaje vacío',
+        };
+      }
+
+      const requestId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `gem-${Date.now()}`;
+
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (session?.access_token) {
+          headers.Authorization = `Bearer ${session.access_token}`;
+        }
+
+        const response = await fetch('/api/gemini/command', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            message: trimmed,
+            todayDate: new Date().toISOString().slice(0, 10),
+            requestId,
+            accounts: accounts.map((a) => ({
+              id: a.id,
+              name: a.name,
+              currency: a.currency,
+              type: a.type,
+            })),
+            categories: categories.map((c) => ({
+              group: c.group,
+              name: c.name,
+              subcategories: c.subcategories,
+            })),
+            debts: debts.map((d) => ({
+              id: d.id,
+              name: d.creditor,
+              currency: d.currency,
+            })),
+            goals: goals.map((g) => ({
+              id: g.id,
+              name: g.name,
+              currency: g.currency,
+            })),
+          }),
+        });
+
+        const data = (await response.json().catch(() => ({}))) as {
+          ok?: boolean;
+          mode?: 'supabase' | 'local';
+          reply?: string;
+          error?: string;
+          createdTransactions?: DbTransactionRow[];
+          parsedMovements?: Array<{
+            kind: TransactionType;
+            input: {
+              description: string;
+              amount: number;
+              currency?: Currency;
+              category_group?: string;
+              category_name?: string;
+              account_id?: string;
+              target_account_id?: string;
+              related_debt_id?: string;
+              related_goal_id?: string;
+              date?: string;
+              status?: TransactionStatus;
+              notes?: string;
+            };
+          }>;
+        };
+
+        if (!response.ok || !data.ok) {
+          const errMsg = data.error || `Error ${response.status} al procesar con Gemini`;
+          return {
+            ok: false,
+            reply: errMsg,
+            recordedTransactions: [],
+            error: errMsg,
+          };
+        }
+
+        if (
+          data.mode === 'supabase' &&
+          Array.isArray(data.createdTransactions) &&
+          data.createdTransactions.length > 0
+        ) {
+          const mapped = data.createdTransactions.map((row) =>
+            mapDbTransactionToApp(row, exchangeRates)
+          );
+          setTransactions((prev) => mergeTransactionsUnique(mapped, prev));
+          for (const tx of mapped) {
+            if (tx.status === 'pagado') {
+              applyTransactionEffects(tx, 1);
+              const changed = computeAccountUpdatesForTransaction(accounts, tx, 1);
+              persistAccountChanges(changed);
+            }
+          }
+          setLastSyncedAt(new Date().toISOString());
+          setSyncStatus('synced');
+          return {
+            ok: true,
+            reply: data.reply || 'Movimiento anotado en Supabase.',
+            recordedTransactions: mapped,
+          };
+        }
+
+        const recorded: Transaction[] = [];
+        for (const item of data.parsedMovements || []) {
+          const fallbackAccountId =
+            item.input.account_id ||
+            accounts.find((a) => a.currency === (item.input.currency || 'CNY'))?.id ||
+            accounts[0]?.id ||
+            'acc-alipay';
+
+          const tx = addTransaction({
+            description: item.input.description,
+            amount: item.input.amount,
+            currency: item.input.currency || 'CNY',
+            categoryGroup: item.input.category_group || 'PERSONAL',
+            categoryName: item.input.category_name || 'Otros',
+            date: item.input.date || new Date().toISOString().slice(0, 10),
+            accountId: fallbackAccountId,
+            targetAccountId: item.input.target_account_id,
+            relatedDebtId: item.input.related_debt_id,
+            relatedGoalId: item.input.related_goal_id,
+            type: item.kind,
+            status: item.input.status || 'pagado',
+            notes: item.input.notes,
+          });
+          recorded.push(tx);
+        }
+
+        return {
+          ok: true,
+          reply:
+            data.reply ||
+            (recorded.length > 0
+              ? 'Movimiento anotado correctamente.'
+              : 'No se encontró un movimiento para anotar.'),
+          recordedTransactions: recorded,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'No se pudo conectar con Gemini';
+        return {
+          ok: false,
+          reply: msg,
+          recordedTransactions: [],
+          error: msg,
+        };
+      }
+    },
+    [session?.access_token, accounts, categories, debts, goals, exchangeRates, computeAccountUpdatesForTransaction, persistAccountChanges]
+  );
 
   const transferBetweenAccounts = (fromId: string, toId: string, amount: number, notes?: string) => {
     const fromAcc = accounts.find((a) => a.id === fromId);
@@ -780,6 +1148,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         monthlyExpensesCNY,
         monthlyBalanceCNY,
         alerts,
+        syncStatus,
+        lastSyncedAt,
+        syncError,
+        needsInitialUpload,
+        lastSyncMessage,
+        syncFromSupabase,
+        uploadLocalToSupabase,
+        submitGeminiCommand,
         addTransaction,
         updateTransaction,
         deleteTransaction,

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useFinance } from '../../context/FinanceContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   DollarSign,
   Database,
@@ -7,7 +8,8 @@ import {
   Upload,
   RefreshCw,
   Check,
-  User,
+  Cloud,
+  LogOut,
 } from 'lucide-react';
 
 export const SettingsView: React.FC = () => {
@@ -17,13 +19,52 @@ export const SettingsView: React.FC = () => {
     exportDataJSON,
     importDataJSON,
     resetToDefaults,
+    syncStatus,
+    lastSyncedAt,
+    syncError,
+    lastSyncMessage,
+    syncFromSupabase,
+    uploadLocalToSupabase,
   } = useFinance();
+  const {
+    supabaseConfigured,
+    configLoaded,
+    user,
+    signInWithPassword,
+    signUpWithPassword,
+    signOut,
+  } = useAuth();
 
   const [usdRate, setUsdRate] = useState(exchangeRates.USD_TO_CNY.toString());
   const [arsRate, setArsRate] = useState(exchangeRates.CNY_TO_ARS.toString());
   const [rateSavedMessage, setRateSavedMessage] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+
+  const handleSupabaseAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authEmail.trim() || !authPassword || authBusy) return;
+    setAuthBusy(true);
+    setAuthFeedback(null);
+    const res =
+      authMode === 'login'
+        ? await signInWithPassword(authEmail, authPassword)
+        : await signUpWithPassword(authEmail, authPassword);
+    setAuthBusy(false);
+    if (!res.ok) {
+      setAuthFeedback(res.error || 'No se pudo iniciar sesión.');
+    } else if (res.needsEmailConfirmation) {
+      setAuthFeedback('Cuenta creada. Confirma tu correo para iniciar sesión.');
+    } else {
+      setAuthPassword('');
+      setAuthFeedback('Sesión conectada con Supabase.');
+    }
+  };
 
   const handleSaveRates = (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,45 +191,148 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
-        {/* User Profile & Architecture Info */}
+        {/* Supabase Account & Sync Card */}
         <div className="bg-[#FFFDF8] border border-[#663A29]/12 rounded-3xl p-6 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 border-b border-[#663A29]/10">
               <h3 className="text-base font-serif-display font-semibold text-[#46261A] flex items-center gap-2">
-                <User className="w-4 h-4 text-[#8E6554]" />
-                Perfil y Entorno Financiero
+                <Cloud className="w-4 h-4 text-[#8E6554]" />
+                Cuenta Supabase y Sincronización
               </h3>
-              <span className="text-[10px] font-semibold text-emerald-800 bg-[#F0F7ED] px-2 py-0.5 rounded-md border border-[#7CA677]/20">
-                Activo
+              <span className="text-[11px] font-semibold text-[#663A29]">
+                {user
+                  ? syncStatus === 'syncing'
+                    ? 'Sincronizando...'
+                    : 'Conectado'
+                  : 'Sesión local'}
               </span>
             </div>
 
-            <div className="mt-4 space-y-3 text-xs">
-              <div className="p-3 bg-[#FAF4E4]/60 rounded-xl space-y-1">
-                <span className="text-[10px] uppercase font-semibold text-[#8E6554] tracking-wider block">
-                  Usuario
-                </span>
-                <span className="font-semibold text-sm text-[#46261A] block">
-                  margapardeilhan@gmail.com
-                </span>
-                <span className="text-[11px] text-[#8E6554]">
-                  Diseño UX/UI · Marga Studio · Modelaje
-                </span>
-              </div>
-
-              <div className="p-3 bg-[#FAF4E4]/60 rounded-xl space-y-1">
-                <span className="text-[10px] uppercase font-semibold text-[#8E6554] tracking-wider block">
-                  Persistencia y Almacenamiento
-                </span>
-                <p className="text-[#46261A]">
-                  Almacenamiento persistente local en el navegador con arquitectura preparada para migración a base de datos externa (Supabase / Firestore).
+            {!configLoaded ? (
+              <p className="mt-4 text-xs text-[#8E6554]">Verificando configuración de Supabase...</p>
+            ) : !supabaseConfigured ? (
+              <div className="mt-4 p-3.5 bg-[#FFF7E8] border border-[#D4A359]/30 rounded-xl text-xs text-[#6A4712] space-y-1.5">
+                <p className="font-semibold">Falta configurar variables de Supabase en el servidor</p>
+                <p>
+                  Define <code>SUPABASE_URL</code>, <code>SUPABASE_ANON_KEY</code> y{' '}
+                  <code>SUPABASE_SERVICE_ROLE_KEY</code> en <code>.env</code> o Vercel para activar el login y la sincronización directa.
                 </p>
               </div>
-            </div>
+            ) : user ? (
+              <div className="mt-4 space-y-3 text-xs">
+                <div className="p-3 bg-[#FAF4E4]/60 rounded-xl space-y-1">
+                  <span className="text-[10px] uppercase font-semibold text-[#8E6554] tracking-wider block">
+                    Usuario autenticado
+                  </span>
+                  <span className="font-semibold text-sm text-[#46261A] block">
+                    {user.email}
+                  </span>
+                  {lastSyncedAt && (
+                    <span className="text-[11px] text-[#8E6554] block">
+                      Última sincronización: {new Date(lastSyncedAt).toLocaleTimeString()}
+                    </span>
+                  )}
+                </div>
+
+                {(syncError || lastSyncMessage || authFeedback) && (
+                  <p className={`text-[11px] font-medium ${syncError ? 'text-[#B96B74]' : 'text-[#2B4B27]'}`}>
+                    {syncError || authFeedback || lastSyncMessage}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={syncStatus === 'syncing'}
+                    onClick={() => void syncFromSupabase()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#663A29] text-[#FBF5DB] rounded-xl font-semibold hover:bg-[#46261A] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Sincronizar ahora</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncStatus === 'syncing'}
+                    onClick={async () => {
+                      const res = await uploadLocalToSupabase();
+                      setAuthFeedback(res.message);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#FAF4E4] border border-[#663A29]/20 text-[#46261A] rounded-xl font-semibold hover:bg-[#F4ECE1] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Subir datos locales</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void signOut()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-[#8E6554] hover:text-[#6B282F] font-semibold whitespace-nowrap"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Salir</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSupabaseAuth} className="mt-4 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-1 p-1 bg-[#F5EEDC] rounded-xl border border-[#663A29]/10">
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('login')}
+                    className={`py-1.5 rounded-lg font-semibold ${
+                      authMode === 'login' ? 'bg-[#663A29] text-[#FBF5DB]' : 'text-[#663A29]'
+                    }`}
+                  >
+                    Iniciar sesión
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('signup')}
+                    className={`py-1.5 rounded-lg font-semibold ${
+                      authMode === 'signup' ? 'bg-[#663A29] text-[#FBF5DB]' : 'text-[#663A29]'
+                    }`}
+                  >
+                    Crear cuenta
+                  </button>
+                </div>
+                <input
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="Correo de Supabase"
+                  aria-label="Correo de Supabase"
+                  className="w-full px-3 py-2 bg-[#FAF4E4] border border-[#663A29]/20 rounded-xl text-[#46261A]"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="Contraseña"
+                  aria-label="Contraseña de Supabase"
+                  className="w-full px-3 py-2 bg-[#FAF4E4] border border-[#663A29]/20 rounded-xl text-[#46261A]"
+                />
+                {authFeedback && <p className="text-[11px] font-medium text-[#663A29]">{authFeedback}</p>}
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="w-full py-2 px-4 bg-[#663A29] text-[#FBF5DB] rounded-xl font-semibold hover:bg-[#46261A] disabled:opacity-50"
+                >
+                  {authBusy
+                    ? 'Conectando...'
+                    : authMode === 'login'
+                    ? 'Conectar cuenta Supabase'
+                    : 'Registrar cuenta Supabase'}
+                </button>
+              </form>
+            )}
           </div>
 
           <div className="mt-4 pt-3 border-t border-[#663A29]/10 text-xs text-[#8E6554]">
-            Tus datos permanecen privados en tu sesión local.
+            {user
+              ? 'Tus cambios se guardan en tu usuario de Supabase con RLS.'
+              : 'Mientras no inicies sesión, tus datos permanecen privados en este navegador.'}
           </div>
         </div>
       </div>

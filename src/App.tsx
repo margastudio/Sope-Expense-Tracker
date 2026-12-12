@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
+import { AuthProvider } from './context/AuthContext';
 import { FinanceProvider } from './context/FinanceContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { QuickAddModal } from './components/QuickAddModal';
+import { AuthModal } from './components/AuthModal';
 import { OverviewView } from './components/views/OverviewView';
 import { TransactionsView } from './components/views/TransactionsView';
 import { BudgetsView } from './components/views/BudgetsView';
@@ -20,11 +22,18 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<string>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const renderActiveView = () => {
     switch (activeTab) {
       case 'overview':
-        return <OverviewView onNavigate={setActiveTab} onOpenQuickAdd={() => setQuickAddOpen(true)} />;
+        return (
+          <OverviewView
+            onNavigate={setActiveTab}
+            onOpenQuickAdd={() => setQuickAddOpen(true)}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        );
       case 'transactions':
         return <TransactionsView onOpenQuickAdd={() => setQuickAddOpen(true)} />;
       case 'budgets':
@@ -46,7 +55,13 @@ function AppContent() {
       case 'settings':
         return <SettingsView />;
       default:
-        return <OverviewView onNavigate={setActiveTab} onOpenQuickAdd={() => setQuickAddOpen(true)} />;
+        return (
+          <OverviewView
+            onNavigate={setActiveTab}
+            onOpenQuickAdd={() => setQuickAddOpen(true)}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        );
     }
   };
 
@@ -58,6 +73,7 @@ function AppContent() {
         onSelectTab={setActiveTab}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        onOpenAuth={() => setAuthModalOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -89,14 +105,19 @@ function AppContent() {
 
       {/* Quick Add Modal */}
       <QuickAddModal isOpen={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+
+      {/* Supabase Auth & Sync Modal */}
+      <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </div>
   );
 }
 
 export default function App() {
   return (
-    <FinanceProvider>
-      <AppContent />
-    </FinanceProvider>
+    <AuthProvider>
+      <FinanceProvider>
+        <AppContent />
+      </FinanceProvider>
+    </AuthProvider>
   );
 }

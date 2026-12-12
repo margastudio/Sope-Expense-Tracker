@@ -9,6 +9,7 @@ import {
   Edit2,
   Plus,
 } from 'lucide-react';
+import { GeminiQuickInput } from '../GeminiQuickInput';
 
 interface TransactionsViewProps {
   onOpenQuickAdd: () => void;
@@ -106,6 +107,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
 
   return (
     <div className="space-y-6 pb-16">
+      <GeminiQuickInput compact />
+
       {/* Top Header with Quick Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
