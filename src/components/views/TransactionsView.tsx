@@ -1,15 +1,22 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useFinance } from '../../context/FinanceContext';
 import { Transaction } from '../../types/finance';
-import { formatMoney } from '../../utils/finance';
 import {
   Search,
   Download,
-  Trash2,
-  Edit2,
   Plus,
+  Calendar,
 } from 'lucide-react';
 import { GeminiQuickInput } from '../GeminiQuickInput';
+import {
+  compareTransactionsByDateDesc,
+  getAvailableMonthOptions,
+  groupTransactionsByMonth,
+  parseCollapsedMonths,
+} from '../../utils/transactionGrouping';
+import { MonthTransactionGroup } from '../transactions/MonthTransactionGroup';
+
+const COLLAPSED_MONTHS_STORAGE_KEY = 'sope_tx_collapsed_months_v1';
 
 interface TransactionsViewProps {
   onOpenQuickAdd: () => void;
@@ -21,6 +28,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
     accounts,
     deleteTransaction,
     updateTransaction,
+    syncStatus,
   } = useFinance();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -28,41 +36,122 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
   const [filterCurrency, setFilterCurrency] = useState<string>('all');
   const [filterGroup, setFilterGroup] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [collapsedMonths, setCollapsedMonths] = useState<string[]>(() => {
+    try {
+      return parseCollapsedMonths(localStorage.getItem(COLLAPSED_MONTHS_STORAGE_KEY));
+    } catch {
+      return [];
+    }
+  });
 
-  // Filtered transactions
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLLAPSED_MONTHS_STORAGE_KEY, JSON.stringify(collapsedMonths));
+    } catch {
+      // ignore storage errors
+    }
+  }, [collapsedMonths]);
+
+  // Distinct months across all saved transactions (newest first)
+  const monthOptions = useMemo(() => getAvailableMonthOptions(transactions), [transactions]);
+
+  // Reset selected month if its transactions were deleted or moved elsewhere
+  useEffect(() => {
+    if (
+      selectedMonth !== 'all' &&
+      !monthOptions.some((opt) => opt.monthKey === selectedMonth)
+    ) {
+      setSelectedMonth('all');
+    }
+  }, [monthOptions, selectedMonth]);
+
+  // Filtered & sorted transactions
   const filtered = useMemo(() => {
-    return transactions.filter((t) => {
-      // Search
-      if (
-        searchTerm &&
-        !t.description.toLowerCase().includes(searchTerm.toLowerCase()) &&
-        !t.categoryName.toLowerCase().includes(searchTerm.toLowerCase()) &&
-        !(t.notes || '').toLowerCase().includes(searchTerm.toLowerCase())
-      ) {
-        return false;
-      }
-      // Type
-      if (filterType !== 'all' && t.type !== filterType) return false;
-      // Currency
-      if (filterCurrency !== 'all' && t.currency !== filterCurrency) return false;
-      // Group
-      if (filterGroup !== 'all' && t.categoryGroup !== filterGroup) return false;
-      // Status
-      if (filterStatus !== 'all' && t.status !== filterStatus) return false;
-      // Date Range
-      if (dateFrom && t.date < dateFrom) return false;
-      if (dateTo && t.date > dateTo) return false;
+    return transactions
+      .filter((t) => {
+        if (
+          searchTerm &&
+          !t.description.toLowerCase().includes(searchTerm.toLowerCase()) &&
+          !t.categoryName.toLowerCase().includes(searchTerm.toLowerCase()) &&
+          !(t.notes || '').toLowerCase().includes(searchTerm.toLowerCase())
+        ) {
+          return false;
+        }
+        if (filterType !== 'all' && t.type !== filterType) return false;
+        if (filterCurrency !== 'all' && t.currency !== filterCurrency) return false;
+        if (filterGroup !== 'all' && t.categoryGroup !== filterGroup) return false;
+        if (filterStatus !== 'all' && t.status !== filterStatus) return false;
+        if (dateFrom && t.date < dateFrom) return false;
+        if (dateTo && t.date > dateTo) return false;
 
-      return true;
-    });
+        return true;
+      })
+      .sort(compareTransactionsByDateDesc);
   }, [transactions, searchTerm, filterType, filterCurrency, filterGroup, filterStatus, dateFrom, dateTo]);
 
-  // Export to CSV
+  // Grouped strictly by calendar month (newest month first)
+  const monthGroups = useMemo(
+    () => groupTransactionsByMonth(filtered, selectedMonth),
+    [filtered, selectedMonth]
+  );
+
+  const visibleCount = useMemo(
+    () => monthGroups.reduce((sum, g) => sum + g.count, 0),
+    [monthGroups]
+  );
+
+  const collapsedSet = useMemo(() => new Set(collapsedMonths), [collapsedMonths]);
+
+  const allVisibleCollapsed =
+    monthGroups.length > 0 && monthGroups.every((g) => collapsedSet.has(g.monthKey));
+
+  const toggleMonthCollapsed = (monthKey: string) => {
+    setCollapsedMonths((prev) =>
+      prev.includes(monthKey) ? prev.filter((k) => k !== monthKey) : [...prev, monthKey]
+    );
+  };
+
+  const handleToggleAllMonths = () => {
+    if (allVisibleCollapsed) {
+      const visibleKeys = new Set(monthGroups.map((g) => g.monthKey));
+      setCollapsedMonths((prev) => prev.filter((k) => !visibleKeys.has(k)));
+    } else {
+      const next = new Set(collapsedMonths);
+      for (const g of monthGroups) next.add(g.monthKey);
+      setCollapsedMonths(Array.from(next));
+    }
+  };
+
+  const hasActiveFilters = Boolean(
+    searchTerm ||
+      filterType !== 'all' ||
+      filterCurrency !== 'all' ||
+      filterGroup !== 'all' ||
+      filterStatus !== 'all' ||
+      selectedMonth !== 'all' ||
+      dateFrom ||
+      dateTo
+  );
+
+  const clearFilters = () => {
+    setSearchTerm('');
+    setFilterType('all');
+    setFilterCurrency('all');
+    setFilterGroup('all');
+    setFilterStatus('all');
+    setSelectedMonth('all');
+    setDateFrom('');
+    setDateTo('');
+  };
+
+  // Export visible (filtered & month-ordered) transactions to CSV
   const handleExportCSV = () => {
     const headers = [
+      'Mes',
       'Fecha',
       'Descripción',
       'Tipo',
@@ -77,33 +166,42 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
       'Notas',
     ];
 
-    const rows = filtered.map((t) => {
-      const acc = accounts.find((a) => a.id === t.accountId);
-      return [
-        t.date,
-        `"${t.description.replace(/"/g, '""')}"`,
-        t.type,
-        t.amount,
-        t.currency,
-        t.exchangeRateToCNY,
-        t.amountCNY,
-        t.categoryGroup,
-        t.categoryName,
-        `"${(acc?.name || t.accountId).replace(/"/g, '""')}"`,
-        t.status,
-        `"${(t.notes || '').replace(/"/g, '""')}"`,
-      ].join(',');
-    });
+    const rows = monthGroups.flatMap((group) =>
+      group.transactions.map((t) => {
+        const acc = accounts.find((a) => a.id === t.accountId);
+        return [
+          group.monthKey,
+          t.date,
+          `"${t.description.replace(/"/g, '""')}"`,
+          t.type,
+          t.amount,
+          t.currency,
+          t.exchangeRateToCNY,
+          t.amountCNY,
+          t.categoryGroup,
+          t.categoryName,
+          `"${(acc?.name || t.accountId).replace(/"/g, '""')}"`,
+          t.status,
+          `"${(t.notes || '').replace(/"/g, '""')}"`,
+        ].join(',');
+      })
+    );
 
     const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `sope_transacciones_${new Date().toISOString().slice(0, 10)}.csv`);
+    const suffix = selectedMonth !== 'all' ? selectedMonth : new Date().toISOString().slice(0, 10);
+    link.setAttribute('download', `sope_transacciones_${suffix}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
+
+  const persistenceNote =
+    syncStatus === 'synced'
+      ? 'Guardado automático en Supabase y navegador'
+      : 'Guardado automático local';
 
   return (
     <div className="space-y-6 pb-16">
@@ -116,12 +214,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
             Historial de Transacciones
           </h2>
           <p className="text-xs text-[#8E6554]">
-            {filtered.length} movimientos encontrados · Base consolidada en CNY
+            {visibleCount} {visibleCount === 1 ? 'movimiento' : 'movimientos'} en{' '}
+            {monthGroups.length} {monthGroups.length === 1 ? 'mes' : 'meses'} · {persistenceNote}
           </p>
         </div>
 
         <div className="flex items-center gap-2.5">
           <button
+            type="button"
             onClick={handleExportCSV}
             className="flex items-center gap-1.5 px-3 py-2 bg-[#FFFDF8] border border-[#663A29]/15 rounded-xl text-xs font-medium text-[#663A29] hover:bg-[#FAF4E4] transition-colors"
           >
@@ -130,6 +230,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
           </button>
 
           <button
+            type="button"
             onClick={onOpenQuickAdd}
             className="flex items-center gap-1.5 px-4 py-2 bg-[#663A29] hover:bg-[#46261A] text-[#FBF5DB] rounded-xl text-xs font-semibold shadow-xs transition-colors"
           >
@@ -146,6 +247,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
           <Search className="w-4 h-4 text-[#8E6554] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
+            aria-label="Buscar transacciones"
             placeholder="Buscar por descripción, categoría o notas..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -156,10 +258,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
         {/* Filters */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
           <div>
-            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+            <label
+              htmlFor="tx-filter-type"
+              className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1"
+            >
               Tipo
             </label>
             <select
+              id="tx-filter-type"
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
               className="w-full px-2.5 py-1.5 bg-[#FAF4E4]/60 border border-[#663A29]/15 rounded-lg text-[#46261A] focus:outline-none"
@@ -174,10 +280,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
           </div>
 
           <div>
-            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+            <label
+              htmlFor="tx-filter-currency"
+              className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1"
+            >
               Moneda
             </label>
             <select
+              id="tx-filter-currency"
               value={filterCurrency}
               onChange={(e) => setFilterCurrency(e.target.value)}
               className="w-full px-2.5 py-1.5 bg-[#FAF4E4]/60 border border-[#663A29]/15 rounded-lg text-[#46261A] focus:outline-none"
@@ -190,10 +300,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
           </div>
 
           <div>
-            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+            <label
+              htmlFor="tx-filter-group"
+              className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1"
+            >
               Grupo
             </label>
             <select
+              id="tx-filter-group"
               value={filterGroup}
               onChange={(e) => setFilterGroup(e.target.value)}
               className="w-full px-2.5 py-1.5 bg-[#FAF4E4]/60 border border-[#663A29]/15 rounded-lg text-[#46261A] focus:outline-none"
@@ -209,10 +323,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
           </div>
 
           <div>
-            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+            <label
+              htmlFor="tx-filter-status"
+              className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1"
+            >
               Estado
             </label>
             <select
+              id="tx-filter-status"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
               className="w-full px-2.5 py-1.5 bg-[#FAF4E4]/60 border border-[#663A29]/15 rounded-lg text-[#46261A] focus:outline-none"
@@ -227,10 +345,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
         {/* Date Range Filters */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1 text-xs items-end">
           <div>
-            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+            <label
+              htmlFor="tx-date-from"
+              className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1"
+            >
               Desde fecha
             </label>
             <input
+              id="tx-date-from"
               type="date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
@@ -238,28 +360,24 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
             />
           </div>
           <div>
-            <label className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1">
+            <label
+              htmlFor="tx-date-to"
+              className="block text-[10px] font-semibold text-[#8E6554] uppercase tracking-wider mb-1"
+            >
               Hasta fecha
             </label>
             <input
+              id="tx-date-to"
               type="date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
               className="w-full px-2.5 py-1.5 bg-[#FAF4E4]/60 border border-[#663A29]/15 rounded-lg text-[#46261A] focus:outline-none"
             />
           </div>
-          {(searchTerm || filterType !== 'all' || filterCurrency !== 'all' || filterGroup !== 'all' || filterStatus !== 'all' || dateFrom || dateTo) && (
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={() => {
-                setSearchTerm('');
-                setFilterType('all');
-                setFilterCurrency('all');
-                setFilterGroup('all');
-                setFilterStatus('all');
-                setDateFrom('');
-                setDateTo('');
-              }}
+              onClick={clearFilters}
               className="px-3 py-1.5 text-xs font-semibold text-[#663A29] hover:bg-[#FAF4E4] border border-[#663A29]/15 rounded-lg transition-colors"
             >
               Limpiar filtros
@@ -268,131 +386,106 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
         </div>
       </div>
 
-      {/* Transactions Table */}
-      <div className="bg-[#FFFDF8] border border-[#663A29]/12 rounded-3xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="bg-[#FAF4E4]/70 border-b border-[#663A29]/10 text-[10px] uppercase font-semibold text-[#8E6554] tracking-wider">
-                <th className="py-3 px-4">Fecha</th>
-                <th className="py-3 px-4">Descripción</th>
-                <th className="py-3 px-4">Categoría</th>
-                <th className="py-3 px-4">Cuenta</th>
-                <th className="py-3 px-4 text-right">Importe Orig.</th>
-                <th className="py-3 px-4 text-right">Equiv. CNY</th>
-                <th className="py-3 px-4 text-center">Estado</th>
-                <th className="py-3 px-4 text-center">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#663A29]/6">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-[#8E6554]">
-                    No se encontraron transacciones que coincidan con los filtros seleccionados.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((t) => {
-                  const acc = accounts.find((a) => a.id === t.accountId);
-                  return (
-                    <tr key={t.id} className="hover:bg-[#FAF4E4]/30 transition-colors">
-                      <td className="py-3 px-4 text-[#8E6554] whitespace-nowrap">
-                        {t.date}
-                      </td>
+      {/* Month Navigator */}
+      {monthOptions.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div
+            role="group"
+            aria-label="Filtrar transacciones por mes"
+            className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0"
+          >
+            <Calendar className="w-3.5 h-3.5 text-[#8E6554] shrink-0 mr-1" />
+            <button
+              type="button"
+              aria-pressed={selectedMonth === 'all'}
+              onClick={() => setSelectedMonth('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border ${
+                selectedMonth === 'all'
+                  ? 'bg-[#663A29] border-[#663A29] text-[#FBF5DB]'
+                  : 'bg-[#FFFDF8] border-[#663A29]/15 text-[#663A29] hover:bg-[#FAF4E4]'
+              }`}
+            >
+              Todos los meses ({transactions.length})
+            </button>
 
-                      <td className="py-3 px-4 font-medium text-[#46261A]">
-                        <div>
-                          <span>{t.description}</span>
-                          {t.notes && (
-                            <span className="block text-[10px] text-[#8E6554]/80 italic">
-                              {t.notes}
-                            </span>
-                          )}
-                        </div>
-                      </td>
+            {monthOptions.map((opt) => (
+              <button
+                key={opt.monthKey}
+                type="button"
+                aria-pressed={selectedMonth === opt.monthKey}
+                onClick={() => setSelectedMonth(opt.monthKey)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border tabular-nums ${
+                  selectedMonth === opt.monthKey
+                    ? 'bg-[#663A29] border-[#663A29] text-[#FBF5DB]'
+                    : 'bg-[#FFFDF8] border-[#663A29]/15 text-[#663A29] hover:bg-[#FAF4E4]'
+                }`}
+              >
+                {opt.shortLabel} ({opt.count})
+              </button>
+            ))}
+          </div>
 
-                      <td className="py-3 px-4 text-[#8E6554] whitespace-nowrap">
-                        <span>{t.categoryGroup}</span>
-                        <span className="mx-1">·</span>
-                        <span className="text-[#46261A]">{t.categoryName}</span>
-                      </td>
-
-                      <td className="py-3 px-4 text-[#8E6554] whitespace-nowrap">
-                        {acc?.name || t.accountId}
-                      </td>
-
-                      <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
-                        <span
-                          className={
-                            t.type === 'ingreso'
-                              ? 'text-emerald-700'
-                              : t.type === 'transferencia'
-                              ? 'text-[#663A29]'
-                              : 'text-[#46261A]'
-                          }
-                        >
-                          {t.type === 'ingreso' ? '+' : t.type === 'transferencia' ? '⇄' : '-'}
-                          {formatMoney(t.amount, t.currency)}
-                        </span>
-                      </td>
-
-                      <td className="py-3 px-4 text-right text-[#46261A] font-medium whitespace-nowrap">
-                        {formatMoney(t.amountCNY, 'CNY')}
-                        {t.currency !== 'CNY' && (
-                          <span className="block text-[9px] text-[#8E6554]">
-                            T.C. {t.exchangeRateToCNY}
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <button
-                          onClick={() =>
-                            updateTransaction({
-                              ...t,
-                              status: t.status === 'pagado' ? 'pendiente' : 'pagado',
-                            })
-                          }
-                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
-                            t.status === 'pagado'
-                              ? 'bg-[#F0F7ED] border-[#7CA677]/30 text-[#2B4B27]'
-                              : 'bg-[#FFF7E8] border-[#D4A359]/30 text-[#6A4712]'
-                          }`}
-                        >
-                          {t.status === 'pagado' ? 'Pagado' : 'Pendiente'}
-                        </button>
-                      </td>
-
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            onClick={() => setEditingTx(t)}
-                            title="Editar"
-                            className="p-1 rounded-md text-[#8E6554] hover:text-[#46261A] hover:bg-[#663A29]/8"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => deleteTransaction(t.id)}
-                            title="Eliminar"
-                            className="p-1 rounded-md text-[#8E6554] hover:text-[#B96B74] hover:bg-[#B96B74]/10"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+          {monthGroups.length > 1 && (
+            <button
+              type="button"
+              onClick={handleToggleAllMonths}
+              className="self-start sm:self-auto text-xs font-medium text-[#663A29] hover:text-[#46261A] underline underline-offset-2 whitespace-nowrap"
+            >
+              {allVisibleCollapsed ? 'Expandir todos' : 'Colapsar todos'}
+            </button>
+          )}
         </div>
-      </div>
+      )}
+
+      {/* Monthly Grouped Transaction Sections */}
+      {monthGroups.length === 0 ? (
+        <div className="bg-[#FFFDF8] border border-[#663A29]/12 rounded-3xl p-12 text-center shadow-xs space-y-3">
+          <p className="text-sm font-medium text-[#46261A]">
+            No se encontraron transacciones para los filtros seleccionados.
+          </p>
+          <p className="text-xs text-[#8E6554]">
+            Probá cambiar el mes o limpiar los filtros para ver todo tu historial.
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex items-center px-4 py-2 bg-[#FAF4E4] hover:bg-[#F5EEDC] border border-[#663A29]/20 rounded-xl text-xs font-semibold text-[#46261A] transition-colors"
+            >
+              Limpiar filtros
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {monthGroups.map((group) => (
+            <MonthTransactionGroup
+              key={group.monthKey}
+              group={group}
+              accounts={accounts}
+              isExpanded={!collapsedSet.has(group.monthKey)}
+              onToggleExpand={toggleMonthCollapsed}
+              onToggleStatus={(tx) =>
+                updateTransaction({
+                  ...tx,
+                  status: tx.status === 'pagado' ? 'pendiente' : 'pagado',
+                })
+              }
+              onEdit={(tx) => setEditingTx(tx)}
+              onDelete={(id) => deleteTransaction(id)}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Edit Transaction Modal */}
       {editingTx && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#46261A]/40 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Editar Transacción"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#46261A]/40 backdrop-blur-xs"
+        >
           <div className="w-full max-w-md bg-[#FFFDF8] border border-[#663A29]/15 rounded-3xl p-6 shadow-2xl space-y-4">
             <h3 className="text-lg font-serif-display font-semibold text-[#46261A]">
               Editar Transacción
@@ -400,10 +493,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-[11px] font-semibold text-[#8E6554] mb-1">
+                <label
+                  htmlFor="edit-tx-description"
+                  className="block text-[11px] font-semibold text-[#8E6554] mb-1"
+                >
                   Descripción
                 </label>
                 <input
+                  id="edit-tx-description"
                   type="text"
                   value={editingTx.description}
                   onChange={(e) => setEditingTx({ ...editingTx, description: e.target.value })}
@@ -412,10 +509,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#8E6554] mb-1">
+                <label
+                  htmlFor="edit-tx-amount"
+                  className="block text-[11px] font-semibold text-[#8E6554] mb-1"
+                >
                   Importe ({editingTx.currency})
                 </label>
                 <input
+                  id="edit-tx-amount"
                   type="number"
                   step="0.01"
                   value={editingTx.amount}
@@ -427,10 +528,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#8E6554] mb-1">
+                <label
+                  htmlFor="edit-tx-date"
+                  className="block text-[11px] font-semibold text-[#8E6554] mb-1"
+                >
                   Fecha
                 </label>
                 <input
+                  id="edit-tx-date"
                   type="date"
                   value={editingTx.date}
                   onChange={(e) => setEditingTx({ ...editingTx, date: e.target.value })}
@@ -439,10 +544,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#8E6554] mb-1">
+                <label
+                  htmlFor="edit-tx-notes"
+                  className="block text-[11px] font-semibold text-[#8E6554] mb-1"
+                >
                   Notas
                 </label>
                 <input
+                  id="edit-tx-notes"
                   type="text"
                   value={editingTx.notes || ''}
                   onChange={(e) => setEditingTx({ ...editingTx, notes: e.target.value })}
@@ -453,12 +562,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenQuickA
 
             <div className="pt-3 flex justify-end gap-2 border-t border-[#663A29]/10">
               <button
+                type="button"
                 onClick={() => setEditingTx(null)}
                 className="px-3.5 py-1.5 text-xs text-[#8E6554] hover:text-[#46261A]"
               >
                 Cancelar
               </button>
               <button
+                type="button"
                 onClick={() => {
                   updateTransaction(editingTx);
                   setEditingTx(null);

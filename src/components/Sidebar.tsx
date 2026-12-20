@@ -9,6 +9,7 @@ import {
   Briefcase,
   Compass,
   BarChart3,
+  LineChart,
   Sliders,
   PiggyBank,
   X,
@@ -38,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'analytics', label: 'Analytics', icon: LineChart },
     { id: 'transactions', label: 'Transacciones', icon: ArrowLeftRight },
     { id: 'budgets', label: 'Presupuestos', icon: PieChart },
     { id: 'accounts', label: 'Cuentas', icon: Wallet },

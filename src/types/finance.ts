@@ -40,6 +40,8 @@ export interface Transaction {
   relatedGoalId?: string;
   relatedDebtId?: string;
   relatedProjectId?: string;
+  externalId?: string;
+  source?: 'manual' | 'gemini' | 'wechat_csv';
 }
 
 export interface BudgetCategory {

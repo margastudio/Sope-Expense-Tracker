@@ -155,6 +155,12 @@ export function mapDbTransactionToApp(
       ? Number(row.amount_cny)
       : convertCurrency(amount, currency, 'CNY', rates);
 
+  const markerMatch = row.notes ? /\[WX:([^\]]+)\]/.exec(row.notes) : null;
+  const externalId =
+    row.idempotency_key?.startsWith('wx:')
+      ? row.idempotency_key.slice(3)
+      : markerMatch?.[1] || undefined;
+
   return {
     id: row.id,
     description: row.description,
@@ -173,6 +179,8 @@ export function mapDbTransactionToApp(
     relatedGoalId: row.related_goal_id ?? undefined,
     relatedDebtId: row.related_debt_id ?? undefined,
     relatedProjectId: row.related_project_id ?? undefined,
+    externalId,
+    source: row.source === 'wechat_csv' ? 'wechat_csv' : row.source === 'gemini' ? 'gemini' : 'manual',
   };
 }
 
@@ -181,6 +189,12 @@ export function mapAppTransactionToDb(
   tx: Transaction,
   source = 'app_web'
 ): DbTransactionRow {
+  const effectiveSource = tx.source === 'wechat_csv' ? 'wechat_csv' : source;
+  const idempotencyKey =
+    tx.externalId && tx.source === 'wechat_csv'
+      ? `wx:${tx.externalId}`
+      : `web:${tx.id}`;
+
   return {
     id: tx.id,
     user_id: userId,
@@ -200,8 +214,8 @@ export function mapAppTransactionToDb(
     related_goal_id: tx.relatedGoalId || null,
     related_debt_id: tx.relatedDebtId || null,
     related_project_id: tx.relatedProjectId || null,
-    source,
-    idempotency_key: `web:${tx.id}`,
+    source: effectiveSource,
+    idempotency_key: idempotencyKey,
   };
 }
 

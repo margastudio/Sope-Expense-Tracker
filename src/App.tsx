@@ -4,8 +4,10 @@ import { FinanceProvider } from './context/FinanceContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { QuickAddModal } from './components/QuickAddModal';
+import { WeChatCsvImportModal } from './components/WeChatCsvImportModal';
 import { AuthModal } from './components/AuthModal';
 import { OverviewView } from './components/views/OverviewView';
+import { AnalyticsView } from './components/views/AnalyticsView';
 import { TransactionsView } from './components/views/TransactionsView';
 import { BudgetsView } from './components/views/BudgetsView';
 import { AccountsView } from './components/views/AccountsView';
@@ -22,6 +24,7 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<string>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [wechatImportOpen, setWechatImportOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const renderActiveView = () => {
@@ -32,6 +35,13 @@ function AppContent() {
             onNavigate={setActiveTab}
             onOpenQuickAdd={() => setQuickAddOpen(true)}
             onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        );
+      case 'analytics':
+        return (
+          <AnalyticsView
+            onOpenQuickAdd={() => setQuickAddOpen(true)}
+            onOpenWeChatImport={() => setWechatImportOpen(true)}
           />
         );
       case 'transactions':
@@ -81,6 +91,7 @@ function AppContent() {
         <Header
           activeTab={activeTab}
           onOpenQuickAdd={() => setQuickAddOpen(true)}
+          onOpenWeChatImport={() => setWechatImportOpen(true)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
@@ -105,6 +116,12 @@ function AppContent() {
 
       {/* Quick Add Modal */}
       <QuickAddModal isOpen={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+
+      {/* WeChat Pay CSV Importer Modal */}
+      <WeChatCsvImportModal
+        isOpen={wechatImportOpen}
+        onClose={() => setWechatImportOpen(false)}
+      />
 
       {/* Supabase Auth & Sync Modal */}
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />

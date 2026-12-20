@@ -67,6 +67,8 @@ interface FinanceContextType {
   commitments: PlannedCommitment[];
   savings: SavingVault[];
   exchangeRates: ExchangeRates;
+  displayCurrency: Currency;
+  setDisplayCurrency: (currency: Currency) => void;
   totalLiquidBalanceCNY: number;
   totalSavingsCNY: number;
   totalDebtsCNY: number;
@@ -88,6 +90,7 @@ interface FinanceContextType {
   submitGeminiCommand: (message: string) => Promise<GeminiCommandOutcome>;
   // Actions
   addTransaction: (data: Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'>) => Transaction;
+  importTransactionsBatch: (items: Array<Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'> & { id?: string }>) => { importedCount: number; skippedDuplicates: number };
   updateTransaction: (transaction: Transaction) => void;
   deleteTransaction: (id: string) => void;
   addAccount: (data: Omit<Account, 'id'>) => void;
@@ -126,14 +129,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (saved) {
         const parsed = JSON.parse(saved);
         return {
-          accounts: parsed.accounts || INITIAL_ACCOUNTS,
-          transactions: parsed.transactions || INITIAL_TRANSACTIONS,
-          categories: parsed.categories || INITIAL_BUDGET_CATEGORIES,
-          debts: parsed.debts || INITIAL_DEBTS,
-          goals: parsed.goals || INITIAL_GOALS,
-          freelanceProjects: parsed.freelanceProjects || INITIAL_FREELANCE_PROJECTS,
-          commitments: parsed.commitments || INITIAL_COMMITMENTS,
-          savings: parsed.savings || INITIAL_SAVINGS,
+          accounts: Array.isArray(parsed.accounts) ? parsed.accounts : INITIAL_ACCOUNTS,
+          transactions: Array.isArray(parsed.transactions)
+            ? [...parsed.transactions].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+            : INITIAL_TRANSACTIONS,
+          categories: Array.isArray(parsed.categories) ? parsed.categories : INITIAL_BUDGET_CATEGORIES,
+          debts: Array.isArray(parsed.debts) ? parsed.debts : INITIAL_DEBTS,
+          goals: Array.isArray(parsed.goals) ? parsed.goals : INITIAL_GOALS,
+          freelanceProjects: Array.isArray(parsed.freelanceProjects) ? parsed.freelanceProjects : INITIAL_FREELANCE_PROJECTS,
+          commitments: Array.isArray(parsed.commitments) ? parsed.commitments : INITIAL_COMMITMENTS,
+          savings: Array.isArray(parsed.savings) ? parsed.savings : INITIAL_SAVINGS,
           exchangeRates: parsed.exchangeRates || INITIAL_EXCHANGE_RATES,
         };
       }
@@ -165,6 +170,23 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [commitments, setCommitments] = useState<PlannedCommitment[]>(initial.commitments);
   const [savings, setSavings] = useState<SavingVault[]>(initial.savings);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRates>(initial.exchangeRates);
+  const [displayCurrency, setDisplayCurrency] = useState<Currency>(() => {
+    try {
+      const saved = localStorage.getItem('sope_display_currency_v1');
+      if (saved === 'CNY' || saved === 'USD' || saved === 'ARS') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'CNY';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sope_display_currency_v1', displayCurrency);
+    } catch {
+      // ignore storage errors
+    }
+  }, [displayCurrency]);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -501,7 +523,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       amountCNY,
     };
 
-    setTransactions((prev) => [newTx, ...prev]);
+    setTransactions((prev) =>
+      [newTx, ...prev].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    );
 
     if (newTx.status === 'pagado') {
       applyTransactionEffects(newTx, 1);
@@ -520,6 +544,91 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     return newTx;
+  };
+
+  const importTransactionsBatch = (
+    items: Array<Omit<Transaction, 'id' | 'exchangeRateToCNY' | 'amountCNY'> & { id?: string }>
+  ): { importedCount: number; skippedDuplicates: number } => {
+    const existingIds = new Set<string>();
+    const existingExternalIds = new Set<string>();
+    const markerRegex = /\[WX:([^\]]+)\]/g;
+    for (const tx of transactions) {
+      existingIds.add(tx.id);
+      if (tx.externalId) existingExternalIds.add(tx.externalId.trim());
+      if (tx.notes) {
+        let match: RegExpExecArray | null;
+        while ((match = markerRegex.exec(tx.notes)) !== null) {
+          if (match[1]) existingExternalIds.add(match[1].trim());
+        }
+        markerRegex.lastIndex = 0;
+      }
+    }
+
+    const toAdd: Transaction[] = [];
+    let skippedDuplicates = 0;
+
+    for (const item of items) {
+      const extId = item.externalId?.trim();
+      const targetId = item.id || (extId ? `wx-${extId}` : `tx-${crypto.randomUUID()}`);
+      if (existingIds.has(targetId) || (extId && existingExternalIds.has(extId))) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      existingIds.add(targetId);
+      if (extId) existingExternalIds.add(extId);
+
+      const rate =
+        item.currency === 'CNY'
+          ? 1
+          : item.currency === 'USD'
+          ? exchangeRates.USD_TO_CNY
+          : exchangeRates.ARS_TO_CNY;
+      const amountCNY = convertCurrency(item.amount, item.currency, 'CNY', exchangeRates);
+      toAdd.push({
+        ...item,
+        id: targetId,
+        exchangeRateToCNY: rate,
+        amountCNY,
+      });
+    }
+
+    if (toAdd.length === 0) {
+      return { importedCount: 0, skippedDuplicates };
+    }
+
+    setTransactions((prev) => mergeTransactionsUnique(toAdd, prev));
+
+    // Apply liquid balance updates once across all imported confirmed transactions
+    let workingAccounts = accounts;
+    const touchedAccountIds = new Set<string>();
+    for (const tx of toAdd) {
+      if (tx.status !== 'pagado') continue;
+      const updated = computeAccountUpdatesForTransaction(workingAccounts, tx, 1);
+      if (updated.length > 0) {
+        for (const u of updated) touchedAccountIds.add(u.id);
+        workingAccounts = workingAccounts.map((acc) => updated.find((u) => u.id === acc.id) || acc);
+      }
+    }
+    if (touchedAccountIds.size > 0) {
+      setAccounts(workingAccounts);
+      persistAccountChanges(workingAccounts.filter((a) => touchedAccountIds.has(a.id)));
+    }
+
+    if (supabase && user?.id) {
+      void Promise.all(toAdd.map((tx) => upsertTransactionInSupabase(supabase, user.id, tx)))
+        .then(() => {
+          setLastSyncedAt(new Date().toISOString());
+          setSyncStatus('synced');
+        })
+        .catch((err) => {
+          setSyncStatus('error');
+          setSyncError(
+            err instanceof Error ? err.message : 'Error sincronizando CSV con Supabase'
+          );
+        });
+    }
+
+    return { importedCount: toAdd.length, skippedDuplicates };
   };
 
   const updateTransaction = (updatedTx: Transaction) => {
@@ -544,7 +653,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
     }
 
-    setTransactions((prev) => prev.map((t) => (t.id === finalized.id ? finalized : t)));
+    setTransactions((prev) =>
+      prev
+        .map((t) => (t.id === finalized.id ? finalized : t))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    );
 
     if (supabase && user?.id) {
       void upsertTransactionInSupabase(supabase, user.id, finalized).catch((err) => {
@@ -872,7 +985,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       exchangeRateToCNY: rate,
       amountCNY,
     };
-    setTransactions((prev) => [logTx, ...prev]);
+    setTransactions((prev) =>
+      [logTx, ...prev].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    );
+
+    if (supabase && user?.id) {
+      const updatedSource: Account = {
+        ...sourceAcc,
+        balance: Math.round((sourceAcc.balance - debitInSourceCurrency) * 100) / 100,
+      };
+      persistAccountChanges([updatedSource]);
+      void upsertTransactionInSupabase(supabase, user.id, logTx).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Error guardando transferencia en Supabase');
+      });
+    }
   };
 
   const withdrawFromSaving = (
@@ -927,7 +1053,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       exchangeRateToCNY: rate,
       amountCNY,
     };
-    setTransactions((prev) => [logTx, ...prev]);
+    setTransactions((prev) =>
+      [logTx, ...prev].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    );
+
+    if (supabase && user?.id) {
+      const updatedTarget: Account = {
+        ...targetAcc,
+        balance: Math.round((targetAcc.balance + creditInTargetCurrency) * 100) / 100,
+      };
+      persistAccountChanges([updatedTarget]);
+      void upsertTransactionInSupabase(supabase, user.id, logTx).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Error guardando retiro en Supabase');
+      });
+    }
   };
 
   const updateBudget = (categoryId: string, monthlyBudgetCNY: number) => {
@@ -1138,6 +1277,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         commitments,
         savings,
         exchangeRates,
+        displayCurrency,
+        setDisplayCurrency,
         totalLiquidBalanceCNY,
         totalSavingsCNY,
         totalDebtsCNY,
@@ -1157,6 +1298,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         uploadLocalToSupabase,
         submitGeminiCommand,
         addTransaction,
+        importTransactionsBatch,
         updateTransaction,
         deleteTransaction,
         addAccount,

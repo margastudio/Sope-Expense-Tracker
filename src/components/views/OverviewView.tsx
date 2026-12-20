@@ -1,6 +1,8 @@
 import React from 'react';
 import { useFinance } from '../../context/FinanceContext';
-import { formatMoney } from '../../utils/finance';
+import { convertCurrency, formatMoney } from '../../utils/finance';
+import { computeKpiComparison } from '../../utils/analytics';
+import type { Currency } from '../../types/finance';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -13,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { GeminiQuickInput } from '../GeminiQuickInput';
+import { TrendBadge } from '../TrendBadge';
 
 interface OverviewViewProps {
   onNavigate: (tab: string) => void;
@@ -35,10 +38,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onOpenAu
     debts,
     categories,
     transactions,
+    exchangeRates,
+    displayCurrency,
+    setDisplayCurrency,
     needsInitialUpload,
     uploadLocalToSupabase,
     syncStatus,
   } = useFinance();
+
+  const kpiTrend = React.useMemo(
+    () => computeKpiComparison(transactions, 'month', new Date()),
+    [transactions]
+  );
+
+  const toDisplay = (amountCNY: number) =>
+    convertCurrency(amountCNY, 'CNY', displayCurrency, exchangeRates);
 
   // Total planned commitments sum
   const pendingCommitments = commitments.filter((c) => c.status !== 'Pagado');
@@ -198,72 +212,130 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigate, onOpenAu
       {/* ------------------------------------------------------------- */}
       {/* 2. STATS ROW: PATRIMONIO, GASTOS, INGRESOS, BALANCE           */}
       {/* ------------------------------------------------------------- */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Patrimonio Neto */}
-        <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between text-[#8E6554] text-xs">
-              <span className="font-semibold uppercase tracking-wider text-[10px]">Patrimonio Neto</span>
-              <Wallet className="w-4 h-4 text-[#8E6554]" />
-            </div>
-            <p className="text-2xl font-serif-display font-semibold text-[#46261A] mt-2">
-              {formatMoney(totalNetWorthCNY, 'CNY')}
-            </p>
-            <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1">
-              <span>Ahorros: {formatMoney(totalSavingsCNY, 'CNY')}</span>
-            </div>
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3 text-xs text-[#8E6554]">
+            <span className="font-semibold text-[#46261A]">Resumen del mes</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('analytics')}
+              className="font-semibold text-[#663A29] hover:underline inline-flex items-center gap-1"
+            >
+              Ver Analytics <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
-          <button
-            onClick={() => onNavigate('savings')}
-            className="mt-2 text-[11px] font-semibold text-[#663A29] hover:underline flex items-center gap-1 self-start"
+
+          <div
+            role="group"
+            aria-label="Cambiar moneda de visualización KPI"
+            className="inline-flex items-center p-0.5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-lg"
           >
-            Ver ahorros y patrimonio <ArrowRight className="w-3 h-3" />
-          </button>
-        </div>
-
-        {/* Ingresos del Mes */}
-        <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-[#8E6554] text-xs">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Ingresos del Mes</span>
-            <TrendingUp className="w-4 h-4 text-emerald-700" />
-          </div>
-          <p className="text-2xl font-serif-display font-semibold text-emerald-800 mt-2">
-            {formatMoney(monthlyIncomeCNY, 'CNY')}
-          </p>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1">
-            <span>Solo efectivamente cobrados</span>
-          </div>
-        </div>
-
-        {/* Gastos del Mes */}
-        <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-[#8E6554] text-xs">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Gastos del Mes</span>
-            <TrendingDown className="w-4 h-4 text-[#B96B74]" />
-          </div>
-          <p className="text-2xl font-serif-display font-semibold text-[#46261A] mt-2">
-            {formatMoney(monthlyExpensesCNY, 'CNY')}
-          </p>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1">
-            <span>
-              Efectuados en {new Intl.DateTimeFormat('es-ES', { month: 'long' }).format(new Date())}
-            </span>
+            {(['CNY', 'USD', 'ARS'] as Currency[]).map((c) => {
+              const active = displayCurrency === c;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setDisplayCurrency(c)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#46261A] text-[#FBF5DB]'
+                      : 'text-[#8E6554] hover:text-[#46261A]'
+                  }`}
+                >
+                  {c}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Balance Mensual */}
-        <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl shadow-xs">
-          <div className="flex items-center justify-between text-[#8E6554] text-xs">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Balance Mensual</span>
-            <span className={`text-xs font-semibold ${monthlyBalanceCNY >= 0 ? 'text-emerald-700' : 'text-[#B96B74]'}`}>
-              {monthlyBalanceCNY >= 0 ? '+Neto' : '-Déficit'}
-            </span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Patrimonio Neto */}
+          <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-[#8E6554] text-xs">
+                <span className="font-semibold uppercase tracking-wider text-[10px]">Patrimonio Neto</span>
+                <Wallet className="w-4 h-4 text-[#8E6554]" />
+              </div>
+              <p className="text-2xl font-serif-display font-semibold text-[#46261A] mt-2 tabular-nums">
+                {formatMoney(toDisplay(totalNetWorthCNY), displayCurrency)}
+              </p>
+              <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1 tabular-nums">
+                <span>Ahorros: {formatMoney(toDisplay(totalSavingsCNY), displayCurrency)}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('savings')}
+              className="mt-2.5 text-[11px] font-semibold text-[#663A29] hover:underline flex items-center gap-1 self-start"
+            >
+              Ver ahorros y patrimonio <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
-          <p className={`text-2xl font-serif-display font-semibold mt-2 ${monthlyBalanceCNY >= 0 ? 'text-[#46261A]' : 'text-[#B96B74]'}`}>
-            {formatMoney(monthlyBalanceCNY, 'CNY')}
-          </p>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#8E6554] mt-1">
-            <span>Ingresos cobrados - gastos</span>
+
+          {/* Ingresos del Mes */}
+          <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-[#8E6554] text-xs">
+                <span className="font-semibold uppercase tracking-wider text-[10px]">Ingresos del Mes</span>
+                <TrendingUp className="w-4 h-4 text-[#215A3E]" />
+              </div>
+              <p className="text-2xl font-serif-display font-semibold text-[#215A3E] mt-2 tabular-nums">
+                {formatMoney(toDisplay(monthlyIncomeCNY), displayCurrency)}
+              </p>
+              <p className="text-[11px] text-[#8E6554] mt-1">
+                Solo efectivamente cobrados
+              </p>
+            </div>
+            <div className="mt-2.5">
+              <TrendBadge deltaPercent={kpiTrend.incomeDeltaPercent} label="vs mes pasado" />
+            </div>
+          </div>
+
+          {/* Gastos del Mes */}
+          <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-[#8E6554] text-xs">
+                <span className="font-semibold uppercase tracking-wider text-[10px]">Gastos del Mes</span>
+                <TrendingDown className="w-4 h-4 text-[#B96B74]" />
+              </div>
+              <p className="text-2xl font-serif-display font-semibold text-[#46261A] mt-2 tabular-nums">
+                {formatMoney(toDisplay(monthlyExpensesCNY), displayCurrency)}
+              </p>
+              <p className="text-[11px] text-[#8E6554] mt-1">
+                Efectuados en {new Intl.DateTimeFormat('es-ES', { month: 'long' }).format(new Date())}
+              </p>
+            </div>
+            <div className="mt-2.5">
+              <TrendBadge
+                deltaPercent={kpiTrend.expensesDeltaPercent}
+                label="vs mes pasado"
+                invertPolarity
+              />
+            </div>
+          </div>
+
+          {/* Balance Mensual */}
+          <div className="p-5 bg-[#FFFDF8] border border-[#663A29]/12 rounded-2xl flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-[#8E6554] text-xs">
+                <span className="font-semibold uppercase tracking-wider text-[10px]">Balance Mensual</span>
+                <span className={`text-xs font-semibold ${monthlyBalanceCNY >= 0 ? 'text-[#215A3E]' : 'text-[#8F2F39]'}`}>
+                  {monthlyBalanceCNY >= 0 ? '+Neto' : '-Déficit'}
+                </span>
+              </div>
+              <p className={`text-2xl font-serif-display font-semibold mt-2 tabular-nums ${monthlyBalanceCNY >= 0 ? 'text-[#46261A]' : 'text-[#8F2F39]'}`}>
+                {formatMoney(toDisplay(monthlyBalanceCNY), displayCurrency)}
+              </p>
+              <p className="text-[11px] text-[#8E6554] mt-1">
+                Ingresos cobrados - gastos
+              </p>
+            </div>
+            <div className="mt-2.5">
+              <TrendBadge deltaPercent={kpiTrend.balanceDeltaPercent} label="vs mes pasado" />
+            </div>
           </div>
         </div>
       </section>

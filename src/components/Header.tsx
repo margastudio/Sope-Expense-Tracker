@@ -1,21 +1,28 @@
 import React from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { formatMoney } from '../utils/finance';
-import { Bell, Sparkles } from 'lucide-react';
+import { Bell, Sparkles, Upload } from 'lucide-react';
 import { CorgiLogo } from './CorgiLogo';
 
 interface HeaderProps {
   activeTab: string;
   onOpenQuickAdd: () => void;
+  onOpenWeChatImport: () => void;
   onOpenMobileMenu: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ activeTab, onOpenQuickAdd, onOpenMobileMenu }) => {
+export const Header: React.FC<HeaderProps> = ({
+  activeTab,
+  onOpenQuickAdd,
+  onOpenWeChatImport,
+  onOpenMobileMenu,
+}) => {
   const { safeToSpendResult, alerts, totalLiquidBalanceCNY } = useFinance();
   const [showAlertsMenu, setShowAlertsMenu] = React.useState(false);
 
   const tabTitles: Record<string, { title: string; subtitle: string }> = {
     overview: { title: 'Overview', subtitle: 'Tu sistema operativo financiero central' },
+    analytics: { title: 'Analytics', subtitle: 'Gráficos mensuales, categorías y tendencia diaria' },
     transactions: { title: 'Transacciones', subtitle: 'Historial y registro multimoneda' },
     budgets: { title: 'Presupuestos', subtitle: 'Límites mensuales por categoría' },
     accounts: { title: 'Cuentas', subtitle: 'Billeteras y bancos en CNY, USD y ARS' },
@@ -128,10 +135,23 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onOpenQuickAdd, onOpe
             )}
           </div>
 
+          {/* Import WeChat CSV Button */}
+          <button
+            type="button"
+            onClick={onOpenWeChatImport}
+            aria-label="Importar CSV de WeChat Pay"
+            className="flex items-center gap-1.5 bg-[#FFFDF8] hover:bg-[#FAF4E4] border border-[#663A29]/18 text-[#663A29] px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">+ Importar CSV (WeChat)</span>
+            <span className="md:hidden sr-only">Importar CSV WeChat</span>
+          </button>
+
           {/* Quick Add Button */}
           <button
+            type="button"
             onClick={onOpenQuickAdd}
-            className="flex items-center gap-2 bg-[#663A29] hover:bg-[#46261A] text-[#FBF5DB] px-3.5 py-2 rounded-xl text-xs md:text-sm font-medium shadow-[0_2px_8px_rgba(102,58,41,0.18)] transition-all active:scale-[0.98]"
+            className="flex items-center gap-2 bg-[#663A29] hover:bg-[#46261A] text-[#FBF5DB] px-3.5 py-2 rounded-xl text-xs md:text-sm font-medium shadow-[0_2px_8px_rgba(102,58,41,0.18)] transition-all active:scale-[0.98] whitespace-nowrap shrink-0"
           >
             <span className="text-base leading-none font-bold">+</span>
             <span className="hidden sm:inline">Transacción</span>
