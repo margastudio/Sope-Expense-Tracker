@@ -104,6 +104,8 @@ interface FinanceContextType {
   withdrawFromSaving: (vaultId: string, targetAccountId: string, amount: number, notes?: string) => void;
   updateBudget: (categoryId: string, monthlyBudgetCNY: number) => void;
   addDebt: (data: Omit<Debt, 'id' | 'exchangeRateToCNY' | 'pendingBalanceCNY'>) => void;
+  updateDebt: (debt: Debt) => void;
+  deleteDebt: (id: string) => void;
   payDebtInstallment: (debtId: string, accountId: string, amount: number) => void;
   addGoal: (data: Omit<Goal, 'id'>) => void;
   contributeToGoal: (goalId: string, accountId: string, amount: number, currency: Currency) => void;
@@ -1087,6 +1089,41 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setDebts((prev) => [...prev, newDebt]);
   };
 
+  const updateDebt = (updatedDebt: Debt) => {
+    const rate =
+      updatedDebt.currency === 'CNY'
+        ? 1
+        : updatedDebt.currency === 'USD'
+        ? exchangeRates.USD_TO_CNY
+        : exchangeRates.ARS_TO_CNY;
+    const safeTotal = Math.max(0, Math.round((Number(updatedDebt.totalAmount) || 0) * 100) / 100);
+    const safePending =
+      updatedDebt.status === 'pagado'
+        ? 0
+        : Math.max(0, Math.round((Number(updatedDebt.pendingBalance) || 0) * 100) / 100);
+    const safeInstTotal = Math.max(1, Math.round(Number(updatedDebt.installmentsTotal) || 1));
+    const safeInstPaid = Math.min(
+      safeInstTotal,
+      Math.max(0, Math.round(Number(updatedDebt.installmentsPaid) || 0))
+    );
+    const finalized: Debt = {
+      ...updatedDebt,
+      totalAmount: safeTotal,
+      pendingBalance: safePending,
+      installmentsTotal: safeInstTotal,
+      installmentsPaid: safeInstPaid,
+      installmentAmount: Math.round((safeTotal / safeInstTotal) * 100) / 100,
+      status: safePending <= 0 ? 'pagado' : 'pendiente',
+      exchangeRateToCNY: rate,
+      pendingBalanceCNY: convertCurrency(safePending, updatedDebt.currency, 'CNY', exchangeRates),
+    };
+    setDebts((prev) => prev.map((d) => (d.id === finalized.id ? finalized : d)));
+  };
+
+  const deleteDebt = (id: string) => {
+    setDebts((prev) => prev.filter((d) => d.id !== id));
+  };
+
   const payDebtInstallment = (debtId: string, accountId: string, amount: number) => {
     const debt = debts.find((d) => d.id === debtId);
     if (!debt || amount <= 0) return;
@@ -1312,6 +1349,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         withdrawFromSaving,
         updateBudget,
         addDebt,
+        updateDebt,
+        deleteDebt,
         payDebtInstallment,
         addGoal,
         contributeToGoal,
